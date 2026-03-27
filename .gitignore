@@ -1,0 +1,37 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+upgrade-manager
+upgrade-manager-arm32
+server
+
+# Test binary
+*.test
+
+# Output
+*.out
+
+# Data directory
+data/
+!data/.gitkeep
+
+# Release packages
+release/
+
+# IDE
+.vscode/
+.idea/
+
+# Config (keep example)
+config.toml
+!config.example.toml
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
