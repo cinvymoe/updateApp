@@ -1,0 +1,38 @@
+# 二进制文件
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# 测试文件
+*.test
+*.out
+
+# 数据目录
+data/devices/*
+data/products/*
+!data/devices/.gitkeep
+!data/products/.gitkeep
+
+# 日志文件
+logs/
+*.log
+
+# 配置文件（可选）
+# config.toml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Go
+go.sum
+
+# 临时文件
+tmp/
+temp/

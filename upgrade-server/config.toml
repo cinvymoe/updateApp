@@ -1,0 +1,59 @@
+# 服务器配置示例
+
+[server]
+port = 8080
+host = "0.0.0.0"
+read_timeout = 30
+write_timeout = 30
+
+[storage]
+data_dir = "./data"
+products_dir = "products"
+devices_dir = "devices"
+max_rollback = 3
+
+[security]
+upload_token = "change-me-to-random-token"
+
+[device_management]
+heartbeat_timeout = 180
+heartbeat_check_interval = 30
+default_heartbeat_interval = 60
+max_devices = 10000
+
+[command_queue]
+default_command_timeout = 3600
+max_pending_commands = 100
+command_cleanup_interval = 3600
+
+[file_management]
+config_history_retention = 30
+max_config_history = 100
+log_file_max_size = 52428800
+log_retention_days = 30
+db_retention_days = 30
+max_db_files_per_device = 1000
+
+[logging]
+level = "info"
+format = "json"
+output = "stdout"
+
+# 产品配置
+[[products]]
+id = "product-a"
+name = "产品 A"
+description = "主要产品线"
+version = "1.0.0"
+enabled = true
+auto_upgrade = true
+
+# 设备分组配置
+[[device_groups]]
+group_id = "stable"
+name = "稳定组"
+description = "生产环境设备"
+product_id = "product-a"
+target_version = "1.0.0"
+auto_upgrade = true
+devices = []

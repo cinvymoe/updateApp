@@ -1,0 +1,27 @@
+# 二进制文件
+upgrade-client
+*.exe
+*.dll
+*.so
+*.dylib
+
+# 测试文件
+*.test
+*.out
+
+# 依赖
+vendor/
+
+# 数据目录
+data/
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 配置文件（可选）
+# client_config.toml

@@ -1,0 +1,28 @@
+[client]
+server_url = "http://192.168.1.100:8080"
+product_id = "product-a"
+device_id = "device-001"
+device_name = "测试设备 001"
+check_interval = 300
+
+[heartbeat]
+enabled = true
+interval = 60
+timeout = 10
+retry_count = 3
+retry_interval = 5
+
+[metrics]
+collect_cpu = true
+collect_memory = true
+collect_disk = true
+
+[storage]
+data_dir = "./data"
+max_rollback = 3
+upgrade_history_limit = 10
+
+[logging]
+level = "info"
+output = "stdout"
+log_file = "./logs/client.log"
