@@ -49,6 +49,7 @@ func SetupRouter(handler *Handler) *gin.Engine {
 		api.POST("/command/ack", handler.AckCommand)
 		api.GET("/device/commands", handler.ListCommands)
 		api.DELETE("/command/:command_id", handler.CancelCommand)
+		api.POST("/device/upgrade", handler.TriggerUpgrade)
 	}
 
 	return router

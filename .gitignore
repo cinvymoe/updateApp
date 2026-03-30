@@ -36,3 +36,5 @@ release/
 .DS_Store
 Thumbs.db
 /upgrade-web/node_modules/*
+
+.kiro/*

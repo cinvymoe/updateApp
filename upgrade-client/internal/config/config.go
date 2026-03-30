@@ -17,11 +17,12 @@ type ClientConfig struct {
 }
 
 type ClientSection struct {
-	ServerURL     string `toml:"server_url"`
-	ProductID     string `toml:"product_id"`
-	DeviceID      string `toml:"device_id"`
-	DeviceName    string `toml:"device_name"`
-	CheckInterval int    `toml:"check_interval"` // 秒
+	ServerURL  string `toml:"server_url"`
+	ProductID  string `toml:"product_id"`
+	DeviceID   string `toml:"device_id"`
+	DeviceName string `toml:"device_name"`
+	// CheckInterval 已废弃，升级现在通过心跳命令触发
+	CheckInterval int `toml:"check_interval,omitempty"` // 秒（已废弃）
 }
 
 type HeartbeatSection struct {
@@ -74,9 +75,6 @@ func LoadClientConfig(path string) (*ClientConfig, error) {
 	}
 
 	// set defaults
-	if cfg.Client.CheckInterval == 0 {
-		cfg.Client.CheckInterval = 300
-	}
 	if cfg.Heartbeat.Interval == 0 {
 		cfg.Heartbeat.Interval = 60
 	}

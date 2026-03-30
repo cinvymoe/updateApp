@@ -35,6 +35,7 @@ type Client struct {
 	stopChan        chan struct{}
 	heartbeatTicker *time.Ticker
 	checkTicker     *time.Ticker
+	registered      bool
 }
 
 // NewClient 创建升级客户端
@@ -57,22 +58,35 @@ func NewClient(cfg *config.ClientConfig) (*Client, error) {
 
 // Start 启动客户端
 func (c *Client) Start() error {
-	// 发送注册信息
+	// 尝试注册
 	if err := c.register(); err != nil {
-		log.Printf("注册失败: %v", err)
+		log.Printf("初始注册失败: %v，将在后台重试", err)
+		c.registered = false
+		// 启动注册重试循环
+		go c.registerRetryLoop()
+	} else {
+		c.registered = true
+		// 注册成功后启动心跳
+		c.startHeartbeat()
 	}
-
-	// 启动心跳
-	if c.config.Heartbeat.Enabled {
-		c.heartbeatTicker = time.NewTicker(time.Duration(c.config.Heartbeat.Interval) * time.Second)
-		go c.heartbeatLoop()
-	}
-
-	// 启动版本检查
-	c.checkTicker = time.NewTicker(time.Duration(c.config.Client.CheckInterval) * time.Second)
-	go c.checkUpdateLoop()
 
 	return nil
+}
+
+// startHeartbeat 启动心跳
+func (c *Client) startHeartbeat() {
+	if !c.config.Heartbeat.Enabled {
+		return
+	}
+	
+	if c.heartbeatTicker != nil {
+		// 心跳已经在运行
+		return
+	}
+	
+	c.heartbeatTicker = time.NewTicker(time.Duration(c.config.Heartbeat.Interval) * time.Second)
+	go c.heartbeatLoop()
+	log.Println("心跳已启动，等待服务器命令触发升级")
 }
 
 // Stop 停止客户端
@@ -129,16 +143,90 @@ func (c *Client) register() error {
 	}
 
 	log.Println("设备注册成功")
+	c.registered = true
 	return nil
+}
+
+// registerRetryLoop 注册重试循环
+func (c *Client) registerRetryLoop() {
+	retryInterval := time.Duration(c.config.Heartbeat.RetryInterval) * time.Second
+	maxRetries := c.config.Heartbeat.RetryCount
+	
+	// 如果配置的重试次数为0，则无限重试
+	if maxRetries == 0 {
+		maxRetries = -1 // -1 表示无限重试
+	}
+	
+	retryCount := 0
+	ticker := time.NewTicker(retryInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			if c.registered {
+				log.Println("设备已注册，停止重试")
+				return
+			}
+
+			retryCount++
+			if maxRetries > 0 && retryCount > maxRetries {
+				log.Printf("注册重试已达到最大次数 %d，停止重试", maxRetries)
+				return
+			}
+
+			log.Printf("尝试重新注册 (第 %d 次)...", retryCount)
+			if err := c.register(); err != nil {
+				log.Printf("注册失败: %v", err)
+			} else {
+				log.Println("注册重试成功，启动心跳")
+				// 注册成功后启动心跳
+				c.startHeartbeat()
+				return
+			}
+
+		case <-c.stopChan:
+			log.Println("客户端停止，终止注册重试")
+			return
+		}
+	}
 }
 
 // heartbeatLoop 心跳循环
 func (c *Client) heartbeatLoop() {
+	failureCount := 0
+	maxFailures := c.config.Heartbeat.RetryCount
+	
 	for {
 		select {
 		case <-c.heartbeatTicker.C:
+			// 检查是否已注册
+			if !c.registered {
+				log.Println("设备未注册，跳过心跳")
+				continue
+			}
+			
 			if err := c.sendHeartbeat(); err != nil {
-				log.Printf("心跳发送失败: %v", err)
+				failureCount++
+				log.Printf("心跳发送失败 (%d/%d): %v", failureCount, maxFailures, err)
+				
+				// 如果连续失败次数达到阈值，停止心跳并尝试重新注册
+				if failureCount >= maxFailures {
+					log.Println("心跳连续失败，停止心跳并尝试重新注册...")
+					c.registered = false
+					
+					// 停止当前心跳
+					if c.heartbeatTicker != nil {
+						c.heartbeatTicker.Stop()
+						c.heartbeatTicker = nil
+					}
+					
+					// 启动注册重试循环
+					go c.registerRetryLoop()
+					return
+				}
+			} else {
+				failureCount = 0 // 心跳成功，重置失败计数
 			}
 		case <-c.stopChan:
 			return
@@ -196,6 +284,7 @@ func (c *Client) sendHeartbeat() error {
 
 	// 处理服务器命令
 	if len(heartbeatResp.Commands) > 0 {
+		log.Printf("收到 %d 个服务器命令", len(heartbeatResp.Commands))
 		go c.executeCommands(heartbeatResp.Commands)
 	}
 
@@ -203,65 +292,7 @@ func (c *Client) sendHeartbeat() error {
 	return nil
 }
 
-// checkUpdateLoop 检查更新循环
-func (c *Client) checkUpdateLoop() {
-	for {
-		select {
-		case <-c.checkTicker.C:
-			if err := c.checkUpdate(); err != nil {
-				log.Printf("检查更新失败: %v", err)
-			}
-		case <-c.stopChan:
-			return
-		}
-	}
-}
 
-// checkUpdate 检查更新
-func (c *Client) checkUpdate() error {
-	url := fmt.Sprintf("%s/api/version?product_id=%s",
-		c.config.Client.ServerURL, c.config.Client.ProductID)
-
-	resp, err := c.httpClient.Get(url)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("查询版本失败: %s", string(body))
-	}
-
-	var versionInfo struct {
-		ProductID string `json:"product_id"`
-		Version   string `json:"version"`
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&versionInfo); err != nil {
-		return err
-	}
-
-	// 比较版本
-	metadata := c.partitionMgr.GetMetadata()
-	currentPartition := metadata.CurrentPartition
-	var currentVersion string
-	if currentPartition == partition.PartitionA {
-		currentVersion = metadata.PartitionA.Version
-	} else {
-		currentVersion = metadata.PartitionB.Version
-	}
-
-	log.Printf("检查版本: %s (当前: %s)", versionInfo.Version, currentVersion)
-
-	if versionInfo.Version != currentVersion {
-		log.Printf("发现新版本: %s (当前: %s)", versionInfo.Version, currentVersion)
-		// 执行升级
-		go c.performUpgrade(versionInfo.Version)
-	}
-
-	return nil
-}
 
 // performUpgrade 执行升级
 func (c *Client) performUpgrade(version string) error {
@@ -303,17 +334,29 @@ func (c *Client) performUpgrade(version string) error {
 	checksum, _ = c.partitionMgr.CalculateChecksum(dbPath)
 	checksums["app.db"] = checksum
 
-	// 下载 app_config.toml
+	// 下载 app_config.toml（优先从产品版本下载）
 	configPath := filepath.Join(partitionPath, "app_config.toml")
-	if err := c.downloadFile(
-		fmt.Sprintf("%s/api/download/config?device_id=%s",
-			c.config.Client.ServerURL, c.config.Client.DeviceID),
-		configPath,
-	); err != nil {
-		log.Printf("下载配置文件失败（可选）: %v", err)
+	
+	// 先尝试从产品版本下载配置模板
+	configURL := fmt.Sprintf("%s/api/download/config?product_id=%s&version=%s&type=app_config",
+		c.config.Client.ServerURL, c.config.Client.ProductID, version)
+	
+	if err := c.downloadFile(configURL, configPath); err != nil {
+		// 如果产品版本没有配置，尝试从设备目录下载
+		configURL = fmt.Sprintf("%s/api/download/config?device_id=%s&type=app_config",
+			c.config.Client.ServerURL, c.config.Client.DeviceID)
+		
+		if err := c.downloadFile(configURL, configPath); err != nil {
+			log.Printf("下载配置文件失败（可选）: %v", err)
+		} else {
+			checksum, _ = c.partitionMgr.CalculateChecksum(configPath)
+			checksums["app_config.toml"] = checksum
+			log.Println("已下载设备专属配置文件")
+		}
 	} else {
 		checksum, _ = c.partitionMgr.CalculateChecksum(configPath)
 		checksums["app_config.toml"] = checksum
+		log.Printf("已下载产品版本 %s 的配置文件", version)
 	}
 
 	// 更新分区信息
@@ -360,6 +403,7 @@ func (c *Client) executeCommands(commands []map[string]interface{}) {
 	for _, cmd := range commands {
 		cmdType, ok := cmd["type"].(string)
 		if !ok {
+			log.Println("命令缺少 type 字段")
 			continue
 		}
 
@@ -368,21 +412,69 @@ func (c *Client) executeCommands(commands []map[string]interface{}) {
 		log.Printf("执行命令: %s (ID: %s)", cmdType, cmdID)
 
 		var err error
+		var message string
+		
 		switch cmdType {
 		case "upgrade":
-			// 触发升级检查
-			err = c.checkUpdate()
+			// 从命令参数中获取目标版本
+			var targetVersion string
+			if cmd["params"] != nil {
+				if params, ok := cmd["params"].(map[string]interface{}); ok {
+					if tv, ok := params["target_version"].(string); ok {
+						targetVersion = tv
+					}
+				}
+			}
+			
+			if targetVersion == "" {
+				err = fmt.Errorf("升级命令缺少 target_version 参数")
+				log.Printf("错误: %v", err)
+			} else {
+				// 获取当前版本
+				metadata := c.partitionMgr.GetMetadata()
+				currentPartition := metadata.CurrentPartition
+				var currentVersion string
+				if currentPartition == partition.PartitionA {
+					currentVersion = metadata.PartitionA.Version
+				} else {
+					currentVersion = metadata.PartitionB.Version
+				}
+				
+				log.Printf("收到升级命令: %s -> %s", currentVersion, targetVersion)
+				
+				// 检查版本是否相同
+				if targetVersion == currentVersion {
+					message = fmt.Sprintf("当前版本已是 %s，无需升级", currentVersion)
+					log.Println(message)
+				} else {
+					// 执行升级
+					err = c.performUpgrade(targetVersion)
+					if err == nil {
+						message = fmt.Sprintf("升级到版本 %s 成功", targetVersion)
+					}
+				}
+			}
+			
 		case "restart":
 			log.Println("收到重启命令，请手动重启应用")
+			message = "重启命令已接收，需要手动重启应用"
+			
 		case "config_download":
 			err = c.downloadAppConfig()
+			if err == nil {
+				message = "配置文件下载成功"
+			}
+			
 		default:
-			log.Printf("未知命令类型: %s", cmdType)
+			err = fmt.Errorf("未知命令类型: %s", cmdType)
+			log.Printf("错误: %v", err)
 		}
 
 		// 回报命令执行结果
 		status := "success"
-		message := "命令执行成功"
+		if message == "" {
+			message = "命令执行成功"
+		}
 		if err != nil {
 			status = "failed"
 			message = err.Error()

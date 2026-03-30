@@ -61,7 +61,14 @@ func (m *Manager) GetInactivePartition() string {
 
 // GetPartitionPath 获取分区路径
 func (m *Manager) GetPartitionPath(partition string) string {
-	return filepath.Join(m.dataDir, fmt.Sprintf("partition_%s", partition))
+	// 使用小写的分区名称
+	partitionLower := partition
+	if partition == PartitionA {
+		partitionLower = "a"
+	} else if partition == PartitionB {
+		partitionLower = "b"
+	}
+	return filepath.Join(m.dataDir, fmt.Sprintf("partition_%s", partitionLower))
 }
 
 // SwitchPartition 切换分区

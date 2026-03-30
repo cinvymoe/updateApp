@@ -154,23 +154,43 @@ func (h *Handler) DownloadDb(c *gin.Context) {
 	c.File(filePath)
 }
 
-// DownloadConfig 下载设备配置
+// DownloadConfig 下载配置文件
 func (h *Handler) DownloadConfig(c *gin.Context) {
 	deviceID := c.Query("device_id")
+	productID := c.Query("product_id")
+	version := c.Query("version")
 	configType := c.DefaultQuery("type", "app_config")
 
-	if deviceID == "" {
-		c.JSON(400, gin.H{"error": "device_id is required"})
-		return
+	var filePath string
+
+	// 优先级：设备配置 > 产品版本配置
+	if deviceID != "" {
+		// 下载设备专属配置
+		filePath = h.storageManager.GetDeviceConfigPath(deviceID, configType)
+		if h.storageManager.FileExists(filePath) {
+			c.File(filePath)
+			return
+		}
+		// 如果设备配置不存在，尝试回退到产品版本配置
+		if productID == "" {
+			// 从设备信息获取 product_id
+			device, exists := h.deviceManager.GetDevice(deviceID)
+			if exists {
+				productID = device.ProductID
+			}
+		}
 	}
 
-	filePath := h.storageManager.GetDeviceConfigPath(deviceID, configType)
-	if !h.storageManager.FileExists(filePath) {
-		c.JSON(404, gin.H{"error": "config not found"})
-		return
+	// 下载产品版本配置
+	if productID != "" && version != "" {
+		filePath = h.storageManager.GetProductFilePath(productID, version, "app_config.toml")
+		if h.storageManager.FileExists(filePath) {
+			c.File(filePath)
+			return
+		}
 	}
 
-	c.File(filePath)
+	c.JSON(404, gin.H{"error": "config not found"})
 }
 
 // 设备管理 API
@@ -603,4 +623,63 @@ func (h *Handler) RequestDb(c *gin.Context) {
 	h.commandQueue.AddCommand(deviceID, command.TypeDbUpload, params, command.PriorityDbUpload)
 
 	c.JSON(200, gin.H{"success": true})
+}
+
+// TriggerUpgrade 触发设备升级
+func (h *Handler) TriggerUpgrade(c *gin.Context) {
+	var req struct {
+		DeviceID      string `json:"device_id" binding:"required"`
+		TargetVersion string `json:"target_version" binding:"required"`
+		ProductID     string `json:"product_id"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 检查设备是否存在
+	device, exists := h.deviceManager.GetDevice(req.DeviceID)
+	if !exists {
+		c.JSON(404, gin.H{"error": "device not found"})
+		return
+	}
+
+	// 如果未指定产品 ID，使用设备的产品 ID
+	productID := req.ProductID
+	if productID == "" {
+		productID = device.ProductID
+	}
+
+	// 检查产品和版本是否存在
+	product := h.config.GetProductByID(productID)
+	if product == nil || !product.Enabled {
+		c.JSON(404, gin.H{"error": "product not found"})
+		return
+	}
+
+	// 检查版本文件是否存在
+	binPath := h.storageManager.GetProductFilePath(productID, req.TargetVersion, "app.bin")
+	if !h.storageManager.FileExists(binPath) {
+		c.JSON(404, gin.H{"error": "target version not found"})
+		return
+	}
+
+	// 创建升级命令
+	params := map[string]interface{}{
+		"target_version": req.TargetVersion,
+		"product_id":     productID,
+	}
+
+	cmd, err := h.commandQueue.AddCommand(req.DeviceID, command.TypeUpgrade, params, command.PriorityUpgrade)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"success":    true,
+		"command_id": cmd.ID,
+		"message":    fmt.Sprintf("升级命令已创建，将在下次心跳时下发到设备 %s", req.DeviceID),
+	})
 }

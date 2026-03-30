@@ -1,9 +1,10 @@
 [client]
-server_url = "http://192.168.1.100:8080"
+server_url = "http://localhost:8080"
 product_id = "product-a"
 device_id = "device-001"
 device_name = "测试设备 001"
-check_interval = 300
+# check_interval 已废弃 - 升级现在通过心跳命令触发，不再定期检查
+# check_interval = 300
 
 [heartbeat]
 enabled = true
