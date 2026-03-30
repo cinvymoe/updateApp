@@ -25,6 +25,19 @@ func SetupRouter(handler *Handler) *gin.Engine {
 		api.GET("/version", handler.GetVersion)
 		api.GET("/products", handler.GetProducts)
 
+		// 产品管理（新增）
+		api.POST("/products", handler.CreateProduct)
+		api.GET("/products/all", handler.ListAllProducts)
+		api.GET("/products/:product_id", handler.GetProduct)
+		api.PUT("/products/:product_id", handler.UpdateProduct)
+		api.DELETE("/products/:product_id", handler.DeleteProduct)
+		
+		// 产品版本管理（新增）
+		api.POST("/products/:product_id/versions", handler.CreateProductVersion)
+		api.GET("/products/:product_id/versions", handler.ListProductVersions)
+		api.DELETE("/products/:product_id/versions/:version", handler.DeleteProductVersion)
+		api.POST("/products/:product_id/upload", handler.UploadProductBinary)
+
 		// 文件下载
 		api.GET("/download/bin", handler.DownloadBin)
 		api.GET("/download/db", handler.DownloadDb)

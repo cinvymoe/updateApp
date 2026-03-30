@@ -1,12 +1,14 @@
 package api
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"sort"
 	"time"
 	"upgrade-server/internal/command"
 	"upgrade-server/internal/config"
+	"upgrade-server/internal/database"
 	"upgrade-server/internal/device"
 	"upgrade-server/internal/storage"
 
@@ -16,6 +18,7 @@ import (
 // Handler API 处理器
 type Handler struct {
 	config         *config.Config
+	db             *database.DB
 	deviceManager  *device.Manager
 	commandQueue   *command.Queue
 	storageManager *storage.Manager
@@ -24,12 +27,14 @@ type Handler struct {
 // NewHandler 创建 API 处理器
 func NewHandler(
 	cfg *config.Config,
+	db *database.DB,
 	deviceMgr *device.Manager,
 	cmdQueue *command.Queue,
 	storageMgr *storage.Manager,
 ) *Handler {
 	return &Handler{
 		config:         cfg,
+		db:             db,
 		deviceManager:  deviceMgr,
 		commandQueue:   cmdQueue,
 		storageManager: storageMgr,
@@ -60,28 +65,21 @@ func (h *Handler) GetVersion(c *gin.Context) {
 		version = product.Version
 	}
 
-	// 检查文件是否存在
+	// 检查产品 bin 文件是否存在
 	binPath := h.storageManager.GetProductFilePath(productID, version, "app.bin")
-	dbPath := h.storageManager.GetProductFilePath(productID, version, "app.db")
 
 	if !h.storageManager.FileExists(binPath) {
 		c.JSON(404, gin.H{"error": "version not found"})
 		return
 	}
 
-	// 获取文件信息
+	// 获取 bin 文件信息
 	binInfo, _ := h.storageManager.GetFileInfo(binPath)
-	dbInfo, _ := h.storageManager.GetFileInfo(dbPath)
 
 	files := gin.H{}
 	if binInfo != nil {
 		files["app.bin"] = gin.H{
 			"size": binInfo.Size,
-		}
-	}
-	if dbInfo != nil {
-		files["app.db"] = gin.H{
-			"size": dbInfo.Size,
 		}
 	}
 
@@ -95,24 +93,27 @@ func (h *Handler) GetVersion(c *gin.Context) {
 
 // GetProducts 获取产品列表
 func (h *Handler) GetProducts(c *gin.Context) {
-	var products []gin.H
+	// 从数据库获取产品列表
+	products, err := h.db.ListProducts(true) // 只获取启用的产品
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to list products: %v", err)})
+		return
+	}
 
-	for _, product := range h.config.Products {
-		if !product.Enabled {
-			continue
-		}
-
-		products = append(products, gin.H{
+	var result []gin.H
+	for _, product := range products {
+		result = append(result, gin.H{
 			"id":             product.ID,
 			"name":           product.Name,
 			"description":    product.Description,
 			"latest_version": product.Version,
 			"enabled":        product.Enabled,
+			"auto_upgrade":   product.AutoUpgrade,
 		})
 	}
 
 	c.JSON(200, gin.H{
-		"products": products,
+		"products": result,
 	})
 }
 
@@ -135,17 +136,17 @@ func (h *Handler) DownloadBin(c *gin.Context) {
 	c.File(filePath)
 }
 
-// DownloadDb 下载应用程序数据库
+// DownloadDb 下载应用程序数据库（设备相关）
 func (h *Handler) DownloadDb(c *gin.Context) {
-	productID := c.Query("product_id")
-	version := c.Query("version")
+	deviceID := c.Query("device_id")
 
-	if productID == "" || version == "" {
-		c.JSON(400, gin.H{"error": "product_id and version are required"})
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
 		return
 	}
 
-	filePath := h.storageManager.GetProductFilePath(productID, version, "app.db")
+	// 数据库文件存储在设备目录下
+	filePath := h.storageManager.GetDeviceFilePath(deviceID, "app.db")
 	if !h.storageManager.FileExists(filePath) {
 		c.JSON(404, gin.H{"error": "file not found"})
 		return
@@ -154,43 +155,24 @@ func (h *Handler) DownloadDb(c *gin.Context) {
 	c.File(filePath)
 }
 
-// DownloadConfig 下载配置文件
+// DownloadConfig 下载配置文件（设备相关）
 func (h *Handler) DownloadConfig(c *gin.Context) {
 	deviceID := c.Query("device_id")
-	productID := c.Query("product_id")
-	version := c.Query("version")
 	configType := c.DefaultQuery("type", "app_config")
 
-	var filePath string
-
-	// 优先级：设备配置 > 产品版本配置
-	if deviceID != "" {
-		// 下载设备专属配置
-		filePath = h.storageManager.GetDeviceConfigPath(deviceID, configType)
-		if h.storageManager.FileExists(filePath) {
-			c.File(filePath)
-			return
-		}
-		// 如果设备配置不存在，尝试回退到产品版本配置
-		if productID == "" {
-			// 从设备信息获取 product_id
-			device, exists := h.deviceManager.GetDevice(deviceID)
-			if exists {
-				productID = device.ProductID
-			}
-		}
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
 	}
 
-	// 下载产品版本配置
-	if productID != "" && version != "" {
-		filePath = h.storageManager.GetProductFilePath(productID, version, "app_config.toml")
-		if h.storageManager.FileExists(filePath) {
-			c.File(filePath)
-			return
-		}
+	// 配置文件存储在设备目录下
+	filePath := h.storageManager.GetDeviceConfigPath(deviceID, configType)
+	if !h.storageManager.FileExists(filePath) {
+		c.JSON(404, gin.H{"error": "config not found"})
+		return
 	}
 
-	c.JSON(404, gin.H{"error": "config not found"})
+	c.File(filePath)
 }
 
 // 设备管理 API
@@ -681,5 +663,293 @@ func (h *Handler) TriggerUpgrade(c *gin.Context) {
 		"success":    true,
 		"command_id": cmd.ID,
 		"message":    fmt.Sprintf("升级命令已创建，将在下次心跳时下发到设备 %s", req.DeviceID),
+	})
+}
+
+// 产品管理 API
+
+// CreateProduct 创建产品
+func (h *Handler) CreateProduct(c *gin.Context) {
+	var req struct {
+		ID          string `json:"id" binding:"required"`
+		Name        string `json:"name" binding:"required"`
+		Description string `json:"description"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+
+	product := &database.Product{
+		ID:          req.ID,
+		Name:        req.Name,
+		Description: req.Description,
+		Version:     "",        // 初始版本为空
+		Enabled:     true,      // 默认启用
+		AutoUpgrade: false,     // 默认不自动升级
+	}
+
+	if err := h.db.CreateProduct(product); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create product: %v", err)})
+		return
+	}
+
+	c.JSON(201, gin.H{
+		"success": true,
+		"product": product,
+	})
+}
+
+// GetProduct 获取产品详情
+func (h *Handler) GetProduct(c *gin.Context) {
+	productID := c.Param("product_id")
+
+	product, err := h.db.GetProduct(productID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "product not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get product: %v", err)})
+		}
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"product": product,
+	})
+}
+
+// ListAllProducts 列出所有产品（包括禁用的）
+func (h *Handler) ListAllProducts(c *gin.Context) {
+	products, err := h.db.ListProducts(false)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to list products: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"products": products,
+	})
+}
+
+// UpdateProduct 更新产品
+func (h *Handler) UpdateProduct(c *gin.Context) {
+	productID := c.Param("product_id")
+
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Version     string `json:"version"`
+		Enabled     *bool  `json:"enabled"`
+		AutoUpgrade *bool  `json:"auto_upgrade"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 获取现有产品
+	product, err := h.db.GetProduct(productID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "product not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get product: %v", err)})
+		}
+		return
+	}
+
+	// 更新字段
+	if req.Name != "" {
+		product.Name = req.Name
+	}
+	if req.Description != "" {
+		product.Description = req.Description
+	}
+	if req.Version != "" {
+		product.Version = req.Version
+	}
+	if req.Enabled != nil {
+		product.Enabled = *req.Enabled
+	}
+	if req.AutoUpgrade != nil {
+		product.AutoUpgrade = *req.AutoUpgrade
+	}
+
+	if err := h.db.UpdateProduct(product); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to update product: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"success": true,
+		"product": product,
+	})
+}
+
+// DeleteProduct 删除产品
+func (h *Handler) DeleteProduct(c *gin.Context) {
+	productID := c.Param("product_id")
+
+	// 先删除数据库记录
+	if err := h.db.DeleteProduct(productID); err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "product not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to delete product: %v", err)})
+		}
+		return
+	}
+
+	// 删除产品文件夹
+	if err := h.storageManager.DeleteProductDir(productID); err != nil {
+		// 记录错误但不影响响应，因为数据库记录已删除
+		fmt.Printf("Warning: failed to delete product directory for %s: %v\n", productID, err)
+	}
+
+	c.JSON(200, gin.H{
+		"success": true,
+		"message": "product deleted successfully",
+	})
+}
+
+// CreateProductVersion 创建产品版本
+func (h *Handler) CreateProductVersion(c *gin.Context) {
+	productID := c.Param("product_id")
+
+	var req struct {
+		Version      string `json:"version" binding:"required"`
+		ReleaseNotes string `json:"release_notes"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 检查产品是否存在
+	if _, err := h.db.GetProduct(productID); err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "product not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get product: %v", err)})
+		}
+		return
+	}
+
+	// 检查文件是否存在
+	filePath := h.storageManager.GetProductFilePath(productID, req.Version, "app.bin")
+	if !h.storageManager.FileExists(filePath) {
+		c.JSON(400, gin.H{"error": "binary file not found, please upload app.bin first"})
+		return
+	}
+
+	// 获取文件信息
+	fileInfo, err := h.storageManager.GetFileInfo(filePath)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get file info: %v", err)})
+		return
+	}
+
+	version := &database.ProductVersion{
+		ProductID:    productID,
+		Version:      req.Version,
+		FilePath:     filePath,
+		FileSize:     fileInfo.Size,
+		ReleaseNotes: req.ReleaseNotes,
+	}
+
+	if err := h.db.CreateProductVersion(version); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create product version: %v", err)})
+		return
+	}
+
+	c.JSON(201, gin.H{
+		"success": true,
+		"version": version,
+	})
+}
+
+// ListProductVersions 列出产品的所有版本
+func (h *Handler) ListProductVersions(c *gin.Context) {
+	productID := c.Param("product_id")
+
+	versions, err := h.db.ListProductVersions(productID)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to list versions: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"versions": versions,
+	})
+}
+
+// DeleteProductVersion 删除产品版本
+func (h *Handler) DeleteProductVersion(c *gin.Context) {
+	productID := c.Param("product_id")
+	version := c.Param("version")
+
+	// 先删除数据库记录
+	if err := h.db.DeleteProductVersion(productID, version); err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "version not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to delete version: %v", err)})
+		}
+		return
+	}
+
+	// 删除版本文件夹
+	if err := h.storageManager.DeleteProductVersionDir(productID, version); err != nil {
+		// 记录错误但不影响响应，因为数据库记录已删除
+		fmt.Printf("Warning: failed to delete version directory for %s/%s: %v\n", productID, version, err)
+	}
+
+	c.JSON(200, gin.H{
+		"success": true,
+		"message": "version deleted successfully",
+	})
+}
+
+// UploadProductBinary 上传产品二进制文件
+func (h *Handler) UploadProductBinary(c *gin.Context) {
+	productID := c.Param("product_id")
+	version := c.PostForm("version")
+
+	if version == "" {
+		c.JSON(400, gin.H{"error": "version is required"})
+		return
+	}
+
+	// 获取上传的文件
+	file, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(400, gin.H{"error": "file is required"})
+		return
+	}
+
+	// 打开文件
+	src, err := file.Open()
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to open file: %v", err)})
+		return
+	}
+	defer src.Close()
+
+	// 保存文件
+	filePath := h.storageManager.GetProductFilePath(productID, version, "app.bin")
+	if err := h.storageManager.SaveFile(filePath, src); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to save file: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"success":   true,
+		"message":   "file uploaded successfully",
+		"file_path": filePath,
+		"file_size": file.Size,
 	})
 }

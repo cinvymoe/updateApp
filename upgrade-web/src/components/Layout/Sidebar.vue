@@ -30,7 +30,6 @@
           <span>版本管理</span>
         </template>
         <el-menu-item index="/version/list">版本列表</el-menu-item>
-        <el-menu-item index="/version/upload">版本上传</el-menu-item>
         <el-menu-item index="/version/history">升级历史</el-menu-item>
       </el-sub-menu>
 

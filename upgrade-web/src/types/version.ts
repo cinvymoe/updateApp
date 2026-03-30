@@ -4,9 +4,23 @@ export interface Product {
   id: string
   name: string
   description?: string
-  versions: string[]
-  latest_version: string
+  version: string // 当前版本
+  latest_version?: string // 最新版本（兼容旧接口）
   enabled: boolean
+  auto_upgrade: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ProductVersion {
+  id: number
+  product_id: string
+  version: string
+  file_path: string
+  file_size: number
+  checksum?: string
+  release_notes?: string
+  created_at: string
 }
 
 export interface Version {
@@ -27,6 +41,10 @@ export interface ProductListResponse {
   products: Product[]
 }
 
+export interface ProductVersionListResponse {
+  versions: ProductVersion[]
+}
+
 export interface UpgradeHistory {
   id: string
   device_id: string
@@ -38,3 +56,23 @@ export interface UpgradeHistory {
   completed_at?: string
   error_message?: string
 }
+
+export interface CreateProductRequest {
+  id: string
+  name: string
+  description?: string
+}
+
+export interface UpdateProductRequest {
+  name?: string
+  description?: string
+  version?: string
+  enabled?: boolean
+  auto_upgrade?: boolean
+}
+
+export interface CreateProductVersionRequest {
+  version: string
+  release_notes?: string
+}
+

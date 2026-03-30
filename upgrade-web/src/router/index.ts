@@ -48,12 +48,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '版本列表' }
       },
       {
-        path: 'upload',
-        name: 'VersionUpload',
-        component: () => import('@/views/Version/Upload.vue'),
-        meta: { title: '版本上传' }
-      },
-      {
         path: 'history',
         name: 'VersionHistory',
         component: () => import('@/views/Version/History.vue'),

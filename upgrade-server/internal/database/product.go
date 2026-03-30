@@ -1,0 +1,271 @@
+package database
+
+import (
+	"database/sql"
+	"time"
+)
+
+// Product 产品模型
+type Product struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Version     string    `json:"version"`
+	Enabled     bool      `json:"enabled"`
+	AutoUpgrade bool      `json:"auto_upgrade"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// ProductVersion 产品版本模型
+type ProductVersion struct {
+	ID           int64     `json:"id"`
+	ProductID    string    `json:"product_id"`
+	Version      string    `json:"version"`
+	FilePath     string    `json:"file_path"`
+	FileSize     int64     `json:"file_size"`
+	Checksum     string    `json:"checksum"`
+	ReleaseNotes string    `json:"release_notes"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// CreateProduct 创建产品
+func (db *DB) CreateProduct(product *Product) error {
+	query := `
+		INSERT INTO products (id, name, description, version, enabled, auto_upgrade)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`
+	_, err := db.conn.Exec(query,
+		product.ID,
+		product.Name,
+		product.Description,
+		product.Version,
+		boolToInt(product.Enabled),
+		boolToInt(product.AutoUpgrade),
+	)
+	return err
+}
+
+// GetProduct 获取产品
+func (db *DB) GetProduct(id string) (*Product, error) {
+	query := `
+		SELECT id, name, description, version, enabled, auto_upgrade, created_at, updated_at
+		FROM products
+		WHERE id = ?
+	`
+	var product Product
+	var enabled, autoUpgrade int
+	err := db.conn.QueryRow(query, id).Scan(
+		&product.ID,
+		&product.Name,
+		&product.Description,
+		&product.Version,
+		&enabled,
+		&autoUpgrade,
+		&product.CreatedAt,
+		&product.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	product.Enabled = intToBool(enabled)
+	product.AutoUpgrade = intToBool(autoUpgrade)
+	return &product, nil
+}
+
+// ListProducts 列出所有产品
+func (db *DB) ListProducts(enabledOnly bool) ([]*Product, error) {
+	query := `
+		SELECT id, name, description, version, enabled, auto_upgrade, created_at, updated_at
+		FROM products
+	`
+	if enabledOnly {
+		query += " WHERE enabled = 1"
+	}
+	query += " ORDER BY created_at DESC"
+
+	rows, err := db.conn.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var products []*Product
+	for rows.Next() {
+		var product Product
+		var enabled, autoUpgrade int
+		if err := rows.Scan(
+			&product.ID,
+			&product.Name,
+			&product.Description,
+			&product.Version,
+			&enabled,
+			&autoUpgrade,
+			&product.CreatedAt,
+			&product.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		product.Enabled = intToBool(enabled)
+		product.AutoUpgrade = intToBool(autoUpgrade)
+		products = append(products, &product)
+	}
+	return products, rows.Err()
+}
+
+// UpdateProduct 更新产品
+func (db *DB) UpdateProduct(product *Product) error {
+	query := `
+		UPDATE products
+		SET name = ?, description = ?, version = ?, enabled = ?, auto_upgrade = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+	`
+	result, err := db.conn.Exec(query,
+		product.Name,
+		product.Description,
+		product.Version,
+		boolToInt(product.Enabled),
+		boolToInt(product.AutoUpgrade),
+		product.ID,
+	)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// DeleteProduct 删除产品
+func (db *DB) DeleteProduct(id string) error {
+	query := `DELETE FROM products WHERE id = ?`
+	result, err := db.conn.Exec(query, id)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// CreateProductVersion 创建产品版本
+func (db *DB) CreateProductVersion(version *ProductVersion) error {
+	query := `
+		INSERT INTO product_versions (product_id, version, file_path, file_size, checksum, release_notes)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`
+	result, err := db.conn.Exec(query,
+		version.ProductID,
+		version.Version,
+		version.FilePath,
+		version.FileSize,
+		version.Checksum,
+		version.ReleaseNotes,
+	)
+	if err != nil {
+		return err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	version.ID = id
+	return nil
+}
+
+// GetProductVersion 获取产品版本
+func (db *DB) GetProductVersion(productID, version string) (*ProductVersion, error) {
+	query := `
+		SELECT id, product_id, version, file_path, file_size, checksum, release_notes, created_at
+		FROM product_versions
+		WHERE product_id = ? AND version = ?
+	`
+	var pv ProductVersion
+	err := db.conn.QueryRow(query, productID, version).Scan(
+		&pv.ID,
+		&pv.ProductID,
+		&pv.Version,
+		&pv.FilePath,
+		&pv.FileSize,
+		&pv.Checksum,
+		&pv.ReleaseNotes,
+		&pv.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &pv, nil
+}
+
+// ListProductVersions 列出产品的所有版本
+func (db *DB) ListProductVersions(productID string) ([]*ProductVersion, error) {
+	query := `
+		SELECT id, product_id, version, file_path, file_size, checksum, release_notes, created_at
+		FROM product_versions
+		WHERE product_id = ?
+		ORDER BY created_at DESC
+	`
+	rows, err := db.conn.Query(query, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var versions []*ProductVersion
+	for rows.Next() {
+		var pv ProductVersion
+		if err := rows.Scan(
+			&pv.ID,
+			&pv.ProductID,
+			&pv.Version,
+			&pv.FilePath,
+			&pv.FileSize,
+			&pv.Checksum,
+			&pv.ReleaseNotes,
+			&pv.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		versions = append(versions, &pv)
+	}
+	return versions, rows.Err()
+}
+
+// DeleteProductVersion 删除产品版本
+func (db *DB) DeleteProductVersion(productID, version string) error {
+	query := `DELETE FROM product_versions WHERE product_id = ? AND version = ?`
+	result, err := db.conn.Exec(query, productID, version)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// Helper functions
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func intToBool(i int) bool {
+	return i != 0
+}

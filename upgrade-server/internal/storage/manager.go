@@ -41,6 +41,11 @@ func (m *Manager) GetDeviceDir(deviceID string) string {
 	)
 }
 
+// GetDeviceFilePath 获取设备文件路径
+func (m *Manager) GetDeviceFilePath(deviceID, filename string) string {
+	return filepath.Join(m.GetDeviceDir(deviceID), filename)
+}
+
 // GetDeviceConfigPath 获取设备配置文件路径
 func (m *Manager) GetDeviceConfigPath(deviceID, configType string) string {
 	return filepath.Join(m.GetDeviceDir(deviceID), configType+".toml")
@@ -171,4 +176,39 @@ func (m *Manager) GetFileInfo(path string) (*FileInfo, error) {
 		Size:       info.Size(),
 		ModifiedAt: info.ModTime(),
 	}, nil
+}
+
+// DeleteProductDir 删除产品目录
+func (m *Manager) DeleteProductDir(productID string) error {
+	productDir := filepath.Join(
+		m.config.Storage.DataDir,
+		m.config.Storage.ProductsDir,
+		productID,
+	)
+	
+	// 检查目录是否存在
+	if _, err := os.Stat(productDir); os.IsNotExist(err) {
+		return nil // 目录不存在，无需删除
+	}
+	
+	// 删除整个产品目录
+	return os.RemoveAll(productDir)
+}
+
+// DeleteProductVersionDir 删除产品版本目录
+func (m *Manager) DeleteProductVersionDir(productID, version string) error {
+	versionDir := filepath.Join(
+		m.config.Storage.DataDir,
+		m.config.Storage.ProductsDir,
+		productID,
+		version,
+	)
+	
+	// 检查目录是否存在
+	if _, err := os.Stat(versionDir); os.IsNotExist(err) {
+		return nil // 目录不存在，无需删除
+	}
+	
+	// 删除版本目录
+	return os.RemoveAll(versionDir)
 }
