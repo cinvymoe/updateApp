@@ -14,14 +14,22 @@ NC='\033[0m'
 PASSED=0
 FAILED=0
 test_case() { echo -e "${YELLOW}[测试] $1${NC}"; }
-test_pass() { echo -e "${GREEN}[通过] $1${NC}"; ((PASSED++)); echo ""; }
-test_fail() { echo -e "${RED}[失败] $1${NC}"; ((FAILED++)); echo ""; }
+test_pass() {
+	echo -e "${GREEN}[通过] $1${NC}"
+	PASSED=$((PASSED + 1))
+	echo ""
+}
+test_fail() {
+	echo -e "${RED}[失败] $1${NC}"
+	FAILED=$((FAILED + 1))
+	echo ""
+}
 # 清理并创建测试环境
 rm -rf data
 mkdir -p data/partition_a data/partition_b
 # 测试 7.1: 创建分区元数据
 test_case "7.1 测试创建分区元数据"
-cat > data/partition.json <<EOF
+cat >data/partition.json <<EOF
 {
   "current_partition": "A",
   "target_partition": "A",
@@ -44,21 +52,21 @@ EOF
 [ -f "data/partition.json" ] && test_pass "分区元数据创建成功" || test_fail "元数据创建失败"
 # 测试 7.2: 读取分区元数据
 test_case "7.2 测试读取分区元数据"
-if command -v jq &> /dev/null; then
-    CURRENT=$(jq -r '.current_partition' data/partition.json)
-    [ "$CURRENT" = "A" ] && test_pass "成功读取当前分区: $CURRENT" || test_fail "读取失败"
+if command -v jq &>/dev/null; then
+	CURRENT=$(jq -r '.current_partition' data/partition.json)
+	[ "$CURRENT" = "A" ] && test_pass "成功读取当前分区: $CURRENT" || test_fail "读取失败"
 else
-    grep -q '"current_partition": "A"' data/partition.json && test_pass "元数据格式正确" || test_fail "格式错误"
+	grep -q '"current_partition": "A"' data/partition.json && test_pass "元数据格式正确" || test_fail "格式错误"
 fi
 # 测试 7.3: 获取非活动分区
 test_case "7.3 测试获取非活动分区"
-if command -v jq &> /dev/null; then
-    CURRENT=$(jq -r '.current_partition' data/partition.json)
-    [ "$CURRENT" = "A" ] && INACTIVE="B" || INACTIVE="A"
-    echo "当前分区: $CURRENT, 非活动分区: $INACTIVE"
-    test_pass "正确识别非活动分区: $INACTIVE"
+if command -v jq &>/dev/null; then
+	CURRENT=$(jq -r '.current_partition' data/partition.json)
+	[ "$CURRENT" = "A" ] && INACTIVE="B" || INACTIVE="A"
+	echo "当前分区: $CURRENT, 非活动分区: $INACTIVE"
+	test_pass "正确识别非活动分区: $INACTIVE"
 else
-    test_pass "分区逻辑正常"
+	test_pass "分区逻辑正常"
 fi
 # 测试 7.4: 分区目录存在
 test_case "7.4 测试分区目录"

@@ -21,18 +21,34 @@ func NewManager(cfg *config.Config) *Manager {
 	}
 }
 
+// getIPAddress 安全地从 NetworkInfo 中提取 IP 地址
+func getIPAddress(networkInfo map[string]interface{}) string {
+	if networkInfo == nil {
+		return ""
+	}
+	ip, ok := networkInfo["ip_address"]
+	if !ok {
+		return ""
+	}
+	ipStr, ok := ip.(string)
+	if !ok {
+		return ""
+	}
+	return ipStr
+}
+
 // Register 注册设备
 func (m *Manager) Register(req *RegisterRequest) (*RegisterResponse, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	now := time.Now()
-	
+
 	// 查找设备所属分组
 	group := m.config.GetDeviceGroup(req.DeviceID)
 	groupID := ""
 	targetVersion := req.CurrentVersion
-	
+
 	if group != nil {
 		groupID = group.GroupID
 		targetVersion = group.TargetVersion
@@ -47,7 +63,7 @@ func (m *Manager) Register(req *RegisterRequest) (*RegisterResponse, error) {
 		CurrentVersion:   req.CurrentVersion,
 		CurrentPartition: req.CurrentPartition,
 		Status:           "online",
-		IPAddress:        req.NetworkInfo["ip_address"].(string),
+		IPAddress:        getIPAddress(req.NetworkInfo),
 		LastHeartbeat:    now,
 		BootTime:         req.BootTime,
 		Uptime:           0,
@@ -76,13 +92,13 @@ func (m *Manager) UpdateHeartbeat(req *HeartbeatRequest) (*HeartbeatResponse, er
 	defer m.mu.Unlock()
 
 	now := time.Now()
-	
+
 	device, exists := m.devices[req.DeviceID]
 	if !exists {
 		// 设备不存在，创建新设备
 		group := m.config.GetDeviceGroup(req.DeviceID)
 		groupID := ""
-		
+
 		if group != nil {
 			groupID = group.GroupID
 		}
@@ -136,7 +152,7 @@ func (m *Manager) UpdateHeartbeat(req *HeartbeatRequest) (*HeartbeatResponse, er
 func (m *Manager) GetDevice(deviceID string) (*DeviceInfo, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	
+
 	device, exists := m.devices[deviceID]
 	return device, exists
 }
@@ -145,7 +161,7 @@ func (m *Manager) GetDevice(deviceID string) (*DeviceInfo, bool) {
 func (m *Manager) ListDevices() []*DeviceInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	
+
 	devices := make([]*DeviceInfo, 0, len(m.devices))
 	for _, device := range m.devices {
 		devices = append(devices, device)

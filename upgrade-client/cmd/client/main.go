@@ -14,12 +14,19 @@ import (
 
 func main() {
 	configPath := flag.String("config", "client_config.toml", "配置文件路径")
+	configOnly := flag.Bool("config-only", false, "仅验证配置后退出")
 	flag.Parse()
 
 	// 加载配置
 	cfg, err := config.LoadClientConfig(*configPath)
 	if err != nil {
 		log.Fatalf("加载配置失败: %v", err)
+	}
+
+	// 仅验证配置模式
+	if *configOnly {
+		log.Println("配置验证通过")
+		return
 	}
 
 	// 创建升级客户端

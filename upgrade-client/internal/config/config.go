@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/pelletier/go-toml/v2"
@@ -38,9 +39,9 @@ type MetricsSection struct {
 }
 
 type StorageSection struct {
-	DataDir              string `toml:"data_dir"`
-	MaxRollback          int    `toml:"max_rollback"`
-	UpgradeHistoryLimit  int    `toml:"upgrade_history_limit"`
+	DataDir             string `toml:"data_dir"`
+	MaxRollback         int    `toml:"max_rollback"`
+	UpgradeHistoryLimit int    `toml:"upgrade_history_limit"`
 }
 
 type LoggingSection struct {
@@ -61,7 +62,18 @@ func LoadClientConfig(path string) (*ClientConfig, error) {
 		return nil, err
 	}
 
-	// 设置默认值
+	// validate required fields
+	if cfg.Client.ServerURL == "" {
+		return nil, fmt.Errorf("missing required field: server_url")
+	}
+	if cfg.Client.ProductID == "" {
+		return nil, fmt.Errorf("missing required field: product_id")
+	}
+	if cfg.Client.DeviceID == "" {
+		return nil, fmt.Errorf("missing required field: device_id")
+	}
+
+	// set defaults
 	if cfg.Client.CheckInterval == 0 {
 		cfg.Client.CheckInterval = 300
 	}

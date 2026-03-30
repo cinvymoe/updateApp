@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,17 @@ import (
 	"upgrade-client/internal/config"
 	"upgrade-client/internal/partition"
 )
+
+// getOutboundIP gets the outbound IP address of the local machine
+func getOutboundIP() string {
+	conn, err := net.Dial("udp", "8.8.8.8:80")
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	localAddr := conn.LocalAddr().(*net.UDPAddr)
+	return localAddr.IP.String()
+}
 
 // Client 升级客户端
 type Client struct {
@@ -94,7 +106,10 @@ func (c *Client) register() error {
 		"current_version":   currentVersion,
 		"current_partition": currentPartition,
 		"boot_time":         time.Now().Format(time.RFC3339),
-		"timestamp":         time.Now().Format(time.RFC3339),
+		"network_info": map[string]interface{}{
+			"ip_address": getOutboundIP(),
+		},
+		"timestamp": time.Now().Format(time.RFC3339),
 	}
 
 	data, err := json.Marshal(reqBody)
@@ -184,6 +199,7 @@ func (c *Client) sendHeartbeat() error {
 		go c.executeCommands(heartbeatResp.Commands)
 	}
 
+	log.Println("心跳发送成功")
 	return nil
 }
 
@@ -203,7 +219,7 @@ func (c *Client) checkUpdateLoop() {
 
 // checkUpdate 检查更新
 func (c *Client) checkUpdate() error {
-	url := fmt.Sprintf("%s/api/version?product_id=%s", 
+	url := fmt.Sprintf("%s/api/version?product_id=%s",
 		c.config.Client.ServerURL, c.config.Client.ProductID)
 
 	resp, err := c.httpClient.Get(url)
@@ -235,6 +251,8 @@ func (c *Client) checkUpdate() error {
 	} else {
 		currentVersion = metadata.PartitionB.Version
 	}
+
+	log.Printf("检查版本: %s (当前: %s)", versionInfo.Version, currentVersion)
 
 	if versionInfo.Version != currentVersion {
 		log.Printf("发现新版本: %s (当前: %s)", versionInfo.Version, currentVersion)
