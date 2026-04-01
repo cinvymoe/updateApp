@@ -1,11 +1,12 @@
 package upload
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -152,6 +153,31 @@ func (m *FileUploadManager) uploadDatabasesFromFolder() error {
 	
 	// Upload the files
 	return m.uploadFiles("database", dbFiles)
+}
+
+// UploadLogs uploads log files from the configured log directory
+func (m *FileUploadManager) UploadLogs() error {
+	logDir := m.config.Logging.LogDir
+	if logDir == "" {
+		return fmt.Errorf("log_dir not specified in configuration")
+	}
+
+	if _, err := os.Stat(logDir); os.IsNotExist(err) {
+		return fmt.Errorf("log directory does not exist: %s", logDir)
+	}
+
+	// Find all .log files in directory
+	logFiles, err := filepath.Glob(filepath.Join(logDir, "*.log"))
+	if err != nil {
+		return fmt.Errorf("failed to find log files: %w", err)
+	}
+
+	if len(logFiles) == 0 {
+		return fmt.Errorf("no .log files found in directory: %s", logDir)
+	}
+
+	fmt.Printf("Found %d log files in directory: %s\n", len(logFiles), logDir)
+	return m.uploadFiles("logs", logFiles)
 }
 
 // UploadConfigs uploads configuration files based on configuration
@@ -316,84 +342,84 @@ func (m *FileUploadManager) uploadFiles(fileType string, filePaths []string) err
 	return nil
 }
 
-// performMultipartUpload creates and sends a multipart request with multiple files
+// performMultipartUpload packs files into tar.gz and uploads as a single request body
 func (m *FileUploadManager) performMultipartUpload(fileType string, filePaths []string, results *[]FileUploadResult) error {
-	// Create multipart writer
+	// Pack all files into tar.gz
 	body := &bytes.Buffer{}
-	writer := multipart.NewWriter(body)
-	
-	// Add each file to the multipart request
+	gzWriter := gzip.NewWriter(body)
+	tarWriter := tar.NewWriter(gzWriter)
+
 	for _, path := range filePaths {
 		file, err := os.Open(path)
 		if err != nil {
 			return fmt.Errorf("failed to open file %s: %w", path, err)
 		}
-		
-		// Get file info
-		_, err = file.Stat()
+
+		stat, err := file.Stat()
 		if err != nil {
 			file.Close()
 			return fmt.Errorf("failed to stat file %s: %w", path, err)
 		}
-		
-		// Create form file
-		part, err := writer.CreateFormFile("files", filepath.Base(path))
-		if err != nil {
+
+		header := &tar.Header{
+			Name:    filepath.Base(path),
+			Size:    stat.Size(),
+			Mode:    int64(stat.Mode()),
+			ModTime: stat.ModTime(),
+		}
+		if err := tarWriter.WriteHeader(header); err != nil {
 			file.Close()
-			return fmt.Errorf("failed to create form file for %s: %w", path, err)
+			return fmt.Errorf("failed to write tar header for %s: %w", path, err)
 		}
-		
-		// Copy file content to multipart
-		written, err := io.Copy(part, file)
+
+		written, err := io.Copy(tarWriter, file)
 		file.Close()
-		
 		if err != nil {
-			return fmt.Errorf("failed to write file %s to multipart: %w", path, err)
+			return fmt.Errorf("failed to write file %s to tar: %w", path, err)
 		}
-		
-		// Track this file as pending
+
 		*results = append(*results, FileUploadResult{
 			FilePath: path,
 			FileName: filepath.Base(path),
-			Success:  false, // Will be updated after successful upload
+			Success:  false,
 			Error:    nil,
 			Size:     written,
 		})
 	}
-	
-	// Close multipart writer
-	if err := writer.Close(); err != nil {
-		return fmt.Errorf("failed to close multipart writer: %w", err)
+
+	if err := tarWriter.Close(); err != nil {
+		return fmt.Errorf("failed to close tar writer: %w", err)
 	}
-	
+	if err := gzWriter.Close(); err != nil {
+		return fmt.Errorf("failed to close gzip writer: %w", err)
+	}
+
+	compressedSize := body.Len()
+	fmt.Printf("Packed %d files into tar.gz: %d bytes\n", len(filePaths), compressedSize)
+
 	// Construct upload URL
-	url := fmt.Sprintf("%s/api/device/uploads/%s?device_id=%s",
+	uploadURL := fmt.Sprintf("%s/api/device/uploads/%s?device_id=%s",
 		m.config.Client.ServerURL,
 		fileType,
 		m.config.Client.DeviceID)
-	
-	// Create HTTP request
-	req, err := http.NewRequest("POST", url, body)
+
+	req, err := http.NewRequest("POST", uploadURL, body)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
-	
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	
-	// Send request
+	req.Header.Set("Content-Type", "application/x-tar")
+
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("network error: %w", err)
 	}
 	defer resp.Body.Close()
-	
-	// Check response status
+
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("server returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
-	
-	// Parse response
+
 	var uploadResp struct {
 		Success       bool   `json:"success"`
 		UploadedFiles []struct {
@@ -404,19 +430,18 @@ func (m *FileUploadManager) performMultipartUpload(fileType string, filePaths []
 		TotalSize int64  `json:"total_size"`
 		Timestamp string `json:"timestamp"`
 	}
-	
+
 	if err := json.NewDecoder(resp.Body).Decode(&uploadResp); err != nil {
 		return fmt.Errorf("failed to parse response: %w", err)
 	}
-	
-	// Update results to mark all as successful
+
 	for i := range *results {
 		(*results)[i].Success = true
 	}
-	
+
 	fmt.Printf("Upload successful: %d files, %d bytes total, timestamp: %s\n",
 		len(uploadResp.UploadedFiles), uploadResp.TotalSize, uploadResp.Timestamp)
-	
+
 	return nil
 }
 

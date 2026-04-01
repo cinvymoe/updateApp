@@ -28,12 +28,10 @@ export const DEVICE_STATUS_COLORS: Record<string, string> = {
 export const COMMAND_TYPES: Record<string, string> = {
   upgrade: '升级',
   restart: '重启',
-  client_config_download: '下载客户端配置',
-  client_config_upload: '上传客户端配置',
-  app_config_download: '下载应用配置',
-  app_config_upload: '上传应用配置',
-  db_upload: '上传数据库',
-  collect_logs: '收集日志'
+  app_config_download: '下发应用配置',
+  upload_databases: '上传数据库',
+  upload_configs: '上传配置',
+  upload_logs: '上传日志'
 }
 
 // 命令状态

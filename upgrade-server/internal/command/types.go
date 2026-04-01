@@ -14,30 +14,22 @@ const (
 
 // 命令类型常量
 const (
-	TypeUpgrade              = "upgrade"
-	TypeRestart              = "restart"
-	TypeClientConfigDownload = "client_config_download"
-	TypeClientConfigUpload   = "client_config_upload"
+	TypeUpgrade         = "upgrade"
+	TypeRestart         = "restart"
 	TypeAppConfigDownload    = "app_config_download"
-	TypeAppConfigUpload      = "app_config_upload"
-	TypeDbUpload             = "db_upload"
-	TypeUploadDatabases      = "upload_databases"
-	TypeUploadConfigs        = "upload_configs"
-	TypeCollectLogs          = "collect_logs"
+	TypeUploadDatabases = "upload_databases"
+	TypeUploadConfigs   = "upload_configs"
+	TypeUploadLogs      = "upload_logs"
 )
 
 // 命令优先级
 const (
-	PriorityUpgrade              = 10
-	PriorityRestart              = 8
-	PriorityClientConfigDownload = 6
-	PriorityClientConfigUpload   = 6
+	PriorityUpgrade         = 10
+	PriorityRestart         = 8
 	PriorityAppConfigDownload    = 5
-	PriorityAppConfigUpload      = 5
-	PriorityDbUpload             = 4
-	PriorityUploadDatabases      = 4
-	PriorityUploadConfigs        = 4
-	PriorityCollectLogs          = 3
+	PriorityUploadDatabases = 4
+	PriorityUploadConfigs   = 4
+	PriorityUploadLogs      = 3
 )
 
 // Command 命令

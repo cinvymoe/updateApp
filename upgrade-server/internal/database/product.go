@@ -303,3 +303,72 @@ func (db *DB) GetProductForDevice(id string) (interface{ GetID() string; IsEnabl
 	}
 	return &ProductAdapter{Product: product}, nil
 }
+
+// ProductWithLatestVersion 产品信息附带最新版本
+type ProductWithLatestVersion struct {
+	*Product
+	LatestVersion      string    `json:"latest_version,omitempty"`
+	LatestVersionSize  int64     `json:"latest_version_size,omitempty"`
+	LatestReleaseNotes string    `json:"latest_release_notes,omitempty"`
+	LatestCreatedAt    *time.Time `json:"latest_version_created_at,omitempty"`
+}
+
+// ListProductsWithLatestVersion 列出产品并附带最新版本信息
+func (db *DB) ListProductsWithLatestVersion(enabledOnly bool) ([]*ProductWithLatestVersion, error) {
+	query := `
+		SELECT p.id, p.name, p.description, p.version, p.enabled, p.auto_upgrade, p.created_at, p.updated_at,
+		       pv.version, pv.file_size, pv.release_notes, pv.created_at
+		FROM products p
+		LEFT JOIN product_versions pv ON pv.id = (
+			SELECT id FROM product_versions
+			WHERE product_id = p.id
+			ORDER BY created_at DESC
+			LIMIT 1
+		)
+	`
+	if enabledOnly {
+		query += " WHERE p.enabled = 1"
+	}
+	query += " ORDER BY p.created_at DESC"
+
+	rows, err := db.conn.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var results []*ProductWithLatestVersion
+	for rows.Next() {
+		var p Product
+		var enabled, autoUpgrade int
+		var lvVersion, lvReleaseNotes sql.NullString
+		var lvSize sql.NullInt64
+		var lvCreatedAt sql.NullTime
+
+		if err := rows.Scan(
+			&p.ID, &p.Name, &p.Description, &p.Version, &enabled, &autoUpgrade, &p.CreatedAt, &p.UpdatedAt,
+			&lvVersion, &lvSize, &lvReleaseNotes, &lvCreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		p.Enabled = intToBool(enabled)
+		p.AutoUpgrade = intToBool(autoUpgrade)
+
+		item := &ProductWithLatestVersion{Product: &p}
+		if lvVersion.Valid {
+			item.LatestVersion = lvVersion.String
+		}
+		if lvSize.Valid {
+			item.LatestVersionSize = lvSize.Int64
+		}
+		if lvReleaseNotes.Valid {
+			item.LatestReleaseNotes = lvReleaseNotes.String
+		}
+		if lvCreatedAt.Valid {
+			t := lvCreatedAt.Time
+			item.LatestCreatedAt = &t
+		}
+		results = append(results, item)
+	}
+	return results, rows.Err()
+}

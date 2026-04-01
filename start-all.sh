@@ -16,15 +16,13 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-# 检查后端是否已编译
-if [ ! -f "upgrade-server/bin/upgrade-server" ]; then
-    echo -e "${YELLOW}后端未编译，正在编译...${NC}"
-    cd upgrade-server
-    make build
-    cd ..
-    echo -e "${GREEN}后端编译完成${NC}"
-    echo ""
-fi
+# 编译后端
+echo -e "${YELLOW}正在编译后端...${NC}"
+cd upgrade-server
+make build
+cd ..
+echo -e "${GREEN}后端编译完成${NC}"
+echo ""
 
 # 检查前端依赖是否已安装
 if [ ! -d "upgrade-web/node_modules" ]; then

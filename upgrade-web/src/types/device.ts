@@ -48,4 +48,6 @@ export interface DeviceGroup {
   target_version: string
   auto_upgrade: boolean
   devices: string[]
+  created_at?: string
+  updated_at?: string
 }

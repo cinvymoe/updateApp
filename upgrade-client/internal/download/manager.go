@@ -215,17 +215,16 @@ func (m *ConfigDownloadManager) replaceConfigFile(filePath string, content []byt
 // 3. Cleanup old backups
 // 4. Atomically replace config file
 // On any failure, the original file remains unchanged.
-func (m *ConfigDownloadManager) DownloadAndReplaceConfig(filename string) error {
-	// Determine the target file path based on filename
-	var targetPath string
-
-	// Check if filename is an absolute path or just a filename
-	if filepath.IsAbs(filename) {
-		targetPath = filename
-	} else {
-		// Use filename-based replacement - preserve the original path
-		// For config files, default to current directory
-		targetPath = filename
+// targetPath: the full path to replace; if empty, falls back to filename in current directory.
+func (m *ConfigDownloadManager) DownloadAndReplaceConfig(filename string, targetPath string) error {
+	// Determine the target file path
+	if targetPath == "" {
+		// Fallback: use filename as-is (relative or absolute)
+		if filepath.IsAbs(filename) {
+			targetPath = filename
+		} else {
+			targetPath = filename
+		}
 	}
 
 	fmt.Printf("Starting config download and replace for: %s\n", targetPath)

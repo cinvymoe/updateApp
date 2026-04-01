@@ -14,7 +14,31 @@
       <el-table :data="products" v-loading="loading" stripe>
         <el-table-column prop="id" label="产品ID" width="150" />
         <el-table-column prop="name" label="产品名称" width="150" />
-        <el-table-column prop="description" label="描述" min-width="200" />
+        <el-table-column prop="description" label="描述" min-width="150" />
+        <el-table-column label="最新版本" width="110">
+          <template #default="{ row }">
+            <el-tag v-if="row.latest_version" type="success" size="small">{{ row.latest_version }}</el-tag>
+            <span v-else style="color: #c0c4cc">暂无</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="文件大小" width="100">
+          <template #default="{ row }">
+            <span v-if="row.latest_version_size">{{ formatFileSize(row.latest_version_size) }}</span>
+            <span v-else style="color: #c0c4cc">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="发布说明" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.latest_release_notes">{{ row.latest_release_notes }}</span>
+            <span v-else style="color: #c0c4cc">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="发布时间" width="170">
+          <template #default="{ row }">
+            <span v-if="row.latest_version_created_at">{{ formatDate(row.latest_version_created_at) }}</span>
+            <span v-else style="color: #c0c4cc">-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="200" fixed="right">
           <template #default="{ row }">
             <el-button size="small" @click="viewVersions(row)">版本管理</el-button>

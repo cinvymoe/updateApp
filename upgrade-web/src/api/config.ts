@@ -78,3 +78,39 @@ export function updateDeviceConfig(deviceId: string, config: string, type: 'app_
     }
   })
 }
+
+/**
+ * 请求设备上传所有配置文件
+ */
+export function requestUploadConfigs(deviceId: string) {
+  return request.post('/device/config/upload-request', null, {
+    params: { device_id: deviceId }
+  })
+}
+
+/**
+ * 获取配置上传历史（按时间戳目录）
+ */
+export function getConfigUploadHistory(deviceId: string) {
+  return request.get('/device/config/upload-history', {
+    params: { device_id: deviceId }
+  })
+}
+
+/**
+ * 删除配置上传历史
+ */
+export function deleteConfigUploadHistory(deviceId: string, timestamp: string) {
+  return request.delete('/device/config/upload-history', {
+    params: { device_id: deviceId, timestamp }
+  })
+}
+
+/**
+ * 读取历史上传配置文件内容
+ */
+export function getUploadedConfigContent(deviceId: string, timestamp: string, filename: string) {
+  return request.get('/device/config/upload-content', {
+    params: { device_id: deviceId, timestamp, filename }
+  })
+}

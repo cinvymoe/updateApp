@@ -4,8 +4,11 @@ export interface Product {
   id: string
   name: string
   description?: string
-  version: string // 当前版本
-  latest_version?: string // 最新版本（兼容旧接口）
+  version: string
+  latest_version?: string
+  latest_version_size?: number
+  latest_release_notes?: string
+  latest_version_created_at?: string
   enabled: boolean
   auto_upgrade: boolean
   created_at?: string

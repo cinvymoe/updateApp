@@ -56,16 +56,21 @@ func SetupRouter(handler *Handler) *gin.Engine {
 		api.POST("/device/config", handler.UpdateDeviceConfig)
 
 		// 文件上传
-		api.POST("/device/uploads/logs", handler.UploadLogs)
 		api.POST("/device/uploads/db", handler.UploadDb)
-		api.POST("/device/uploads/:type", handler.HandleMultiFileUpload) // multi-file upload for database/config
+		api.POST("/device/uploads/:type", handler.HandleMultiFileUpload) // logs/database/config
 		api.GET("/device/uploads", handler.ListUploads)
+		api.GET("/device/uploads/history", handler.ListUploadHistory)
+		api.DELETE("/device/uploads/history", handler.DeleteUploadHistory)
+		api.GET("/device/uploads/download", handler.DownloadUploadedFileByTimestamp)
 		api.GET("/device/uploads/:type/:filename", handler.DownloadUploadedFile)
 		api.DELETE("/device/uploads/:type/:filename", handler.DeleteUploadedFile)
 		api.POST("/device/logs/request", handler.RequestLogs)
 		api.POST("/device/db/request", handler.RequestDb)
 		api.POST("/device/db/upload-request", handler.RequestUploadDatabases)
 		api.POST("/device/config/upload-request", handler.RequestUploadConfigs)
+		api.GET("/device/config/upload-history", handler.ListConfigUploadHistory)   // 配置上传历史
+		api.DELETE("/device/config/upload-history", handler.DeleteConfigUploadHistory) // 删除配置上传历史
+		api.GET("/device/config/upload-content", handler.GetUploadedConfigContent)  // 读取历史配置内容
 
 		// 命令管理
 		api.POST("/command/ack", handler.AckCommand)
@@ -75,6 +80,17 @@ func SetupRouter(handler *Handler) *gin.Engine {
 
 		// 批量操作
 		api.POST("/devices/batch", handler.BatchOperation)
+
+		// 设备分组管理
+		api.GET("/groups", handler.ListGroups)
+		api.POST("/groups", handler.CreateGroup)
+		api.GET("/groups/:group_id", handler.GetGroup)
+		api.PUT("/groups/:group_id", handler.UpdateGroup)
+		api.DELETE("/groups/:group_id", handler.DeleteGroup)
+		api.POST("/groups/:group_id/devices", handler.AddDevicesToGroup)
+		api.DELETE("/groups/:group_id/devices", handler.RemoveDevicesFromGroup)
+		api.PUT("/groups/:group_id/devices", handler.SetGroupDevices)
+		api.POST("/groups/:group_id/batch", handler.GroupBatchOperation)
 
 		// 命令历史
 		api.GET("/commands/history", handler.ListCommandHistory)

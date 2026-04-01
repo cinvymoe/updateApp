@@ -218,12 +218,10 @@ const pagination = reactive({
 const commandTypeLabels: Record<string, string> = {
   upgrade: '升级',
   restart: '重启',
-  client_config_download: '客户端配置下载',
-  client_config_upload: '客户端配置上传',
-  app_config_download: '应用配置下载',
-  app_config_upload: '应用配置上传',
-  db_upload: '数据库上传',
-  collect_logs: '收集日志'
+  app_config_download: '下发应用配置',
+  upload_databases: '上传数据库',
+  upload_configs: '上传配置',
+  upload_logs: '上传日志'
 }
 
 onMounted(() => {
@@ -358,10 +356,10 @@ function getCommandTypeColor(type: string) {
   const colors: Record<string, string> = {
     upgrade: 'danger',
     restart: 'warning',
-    client_config_download: 'primary',
     app_config_download: 'primary',
-    collect_logs: 'info',
-    db_upload: 'info'
+    upload_databases: 'info',
+    upload_configs: 'info',
+    upload_logs: 'info'
   }
   return colors[type] || ''
 }

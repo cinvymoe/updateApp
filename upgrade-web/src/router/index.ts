@@ -46,12 +46,6 @@ const routes: RouteRecordRaw[] = [
         name: 'VersionList',
         component: () => import('@/views/Version/List.vue'),
         meta: { title: '版本列表' }
-      },
-      {
-        path: 'history',
-        name: 'VersionHistory',
-        component: () => import('@/views/Version/History.vue'),
-        meta: { title: '升级历史' }
       }
     ]
   },

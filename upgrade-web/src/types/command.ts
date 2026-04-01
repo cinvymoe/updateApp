@@ -16,12 +16,10 @@ export interface Command {
 export type CommandType =
   | 'upgrade'
   | 'restart'
-  | 'client_config_download'
-  | 'client_config_upload'
   | 'app_config_download'
-  | 'app_config_upload'
-  | 'db_upload'
-  | 'collect_logs'
+  | 'upload_databases'
+  | 'upload_configs'
+  | 'upload_logs'
 
 export type CommandStatus = 'pending' | 'executing' | 'success' | 'failed' | 'cancelled' | 'expired'
 

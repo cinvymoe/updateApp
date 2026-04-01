@@ -236,3 +236,105 @@ func (db *DB) GetDeviceGroupByDevice(deviceID string) (*DeviceGroup, error) {
 	group.AutoUpgrade = intToBool(autoUpgrade)
 	return &group, nil
 }
+
+// AddDevicesToGroup 批量添加设备到分组
+func (db *DB) AddDevicesToGroup(groupID string, deviceIDs []string) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`INSERT OR IGNORE INTO device_group_members (group_id, device_id) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, deviceID := range deviceIDs {
+		if _, err := stmt.Exec(groupID, deviceID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// RemoveDevicesFromGroup 批量从分组移除设备
+func (db *DB) RemoveDevicesFromGroup(groupID string, deviceIDs []string) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`DELETE FROM device_group_members WHERE group_id = ? AND device_id = ?`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, deviceID := range deviceIDs {
+		if _, err := stmt.Exec(groupID, deviceID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SetGroupDevices 设置分组设备（全量替换）
+func (db *DB) SetGroupDevices(groupID string, deviceIDs []string) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM device_group_members WHERE group_id = ?`, groupID); err != nil {
+		return err
+	}
+
+	stmt, err := tx.Prepare(`INSERT INTO device_group_members (group_id, device_id) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, deviceID := range deviceIDs {
+		if _, err := stmt.Exec(groupID, deviceID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListDeviceGroupsByProduct 按产品ID列出分组
+func (db *DB) ListDeviceGroupsByProduct(productID string) ([]*DeviceGroup, error) {
+	query := `
+		SELECT group_id, name, description, product_id, target_version, auto_upgrade, created_at, updated_at
+		FROM device_groups
+		WHERE product_id = ?
+		ORDER BY created_at DESC
+	`
+	rows, err := db.conn.Query(query, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var groups []*DeviceGroup
+	for rows.Next() {
+		var group DeviceGroup
+		var autoUpgrade int
+		if err := rows.Scan(
+			&group.GroupID, &group.Name, &group.Description, &group.ProductID,
+			&group.TargetVersion, &autoUpgrade, &group.CreatedAt, &group.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		group.AutoUpgrade = intToBool(autoUpgrade)
+		devices, _ := db.GetDeviceGroupMembers(group.GroupID)
+		group.Devices = devices
+		groups = append(groups, &group)
+	}
+	return groups, rows.Err()
+}

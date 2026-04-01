@@ -80,7 +80,7 @@ export function sendConfigDownloadCommand(deviceId: string, type: 'app_config' |
  */
 export function batchOperation(data: {
   device_ids: string[]
-  operation: 'upgrade' | 'restart' | 'client_config_download' | 'app_config_download' | 'collect_logs' | 'db_upload'
+  operation: 'upgrade' | 'restart' | 'app_config_download' | 'upload_databases' | 'upload_configs' | 'upload_logs'
   params?: Record<string, any>
 }) {
   return request.post('/devices/batch', data)

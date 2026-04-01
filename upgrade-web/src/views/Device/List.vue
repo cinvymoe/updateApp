@@ -41,11 +41,9 @@
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="upgrade">批量升级</el-dropdown-item>
-              <el-dropdown-item command="restart">批量重启</el-dropdown-item>
               <el-dropdown-item command="collect_logs">批量收集日志</el-dropdown-item>
               <el-dropdown-item command="db_upload">批量上传数据库</el-dropdown-item>
-              <el-dropdown-item command="app_config_download">批量下发应用配置</el-dropdown-item>
+              <el-dropdown-item command="upload_configs">批量获取配置</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -97,23 +95,6 @@
       </el-table>
     </el-card>
 
-    <!-- 批量升级对话框 -->
-    <el-dialog v-model="batchUpgradeDialogVisible" title="批量升级" width="500px">
-      <el-form :model="batchUpgradeForm" label-width="100px">
-        <el-form-item label="目标版本">
-          <el-input v-model="batchUpgradeForm.targetVersion" placeholder="请输入目标版本号，如 1.0.1" />
-        </el-form-item>
-        <el-form-item label="选中设备">
-          <el-tag v-for="device in selectedDevices" :key="device.device_id" style="margin-right: 8px; margin-bottom: 8px">
-            {{ device.device_name || device.device_id }}
-          </el-tag>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="batchUpgradeDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmBatchUpgrade" :loading="batchOperating">确定</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -136,11 +117,7 @@ const appStore = useAppStore()
 const searchText = ref('')
 const statusFilter = ref('')
 const selectedDevices = ref<Device[]>([])
-const batchUpgradeDialogVisible = ref(false)
 const batchOperating = ref(false)
-const batchUpgradeForm = ref({
-  targetVersion: ''
-})
 
 onMounted(() => {
   appStore.setPageTitle('设备列表')
@@ -239,81 +216,15 @@ async function handleBatchCommand(command: string) {
   }
 
   switch (command) {
-    case 'upgrade':
-      batchUpgradeDialogVisible.value = true
-      break
-    case 'restart':
-      await handleBatchRestart()
-      break
     case 'collect_logs':
       await handleBatchCollectLogs()
       break
     case 'db_upload':
       await handleBatchDbUpload()
       break
-    case 'app_config_download':
-      await handleBatchConfigDownload()
+    case 'upload_configs':
+      await handleBatchUploadConfigs()
       break
-  }
-}
-
-async function confirmBatchUpgrade() {
-  if (!batchUpgradeForm.value.targetVersion) {
-    ElMessage.warning('请输入目标版本号')
-    return
-  }
-
-  try {
-    batchOperating.value = true
-    const deviceIds = selectedDevices.value.map(d => d.device_id)
-    
-    const response = await batchOperation({
-      device_ids: deviceIds,
-      operation: 'upgrade',
-      params: {
-        target_version: batchUpgradeForm.value.targetVersion
-      }
-    })
-
-    batchUpgradeDialogVisible.value = false
-    batchUpgradeForm.value.targetVersion = ''
-    
-    ElMessage.success(response.message || `批量升级命令已下发：成功 ${response.success_count} 个，失败 ${response.failed_count} 个`)
-    
-    // 显示详细结果
-    if (response.failed_count > 0) {
-      const failedDevices = response.results.filter((r: any) => !r.success)
-      const failedMsg = failedDevices.map((r: any) => `${r.device_id}: ${r.error}`).join('\n')
-      ElMessageBox.alert(failedMsg, '部分设备操作失败', { type: 'warning' })
-    }
-  } catch (error: any) {
-    ElMessage.error(error.message || '批量升级失败')
-  } finally {
-    batchOperating.value = false
-  }
-}
-
-async function handleBatchRestart() {
-  try {
-    await ElMessageBox.confirm(
-      `确定要重启选中的 ${selectedDevices.value.length} 个设备吗？`,
-      '批量重启',
-      {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    )
-
-    const deviceIds = selectedDevices.value.map(d => d.device_id)
-    const response = await batchOperation({
-      device_ids: deviceIds,
-      operation: 'restart'
-    })
-
-    ElMessage.success(response.message || `批量重启命令已下发：成功 ${response.success_count} 个，失败 ${response.failed_count} 个`)
-  } catch (error) {
-    // 用户取消
   }
 }
 
@@ -356,7 +267,7 @@ async function handleBatchDbUpload() {
     const deviceIds = selectedDevices.value.map(d => d.device_id)
     const response = await batchOperation({
       device_ids: deviceIds,
-      operation: 'db_upload'
+      operation: 'upload_databases'
     })
 
     ElMessage.success(response.message || `批量上传数据库命令已下发：成功 ${response.success_count} 个，失败 ${response.failed_count} 个`)
@@ -365,11 +276,11 @@ async function handleBatchDbUpload() {
   }
 }
 
-async function handleBatchConfigDownload() {
+async function handleBatchUploadConfigs() {
   try {
     await ElMessageBox.confirm(
-      `确定要下发应用配置到选中的 ${selectedDevices.value.length} 个设备吗？`,
-      '批量下发配置',
+      `确定要获取选中的 ${selectedDevices.value.length} 个设备的配置文件吗？`,
+      '批量获取配置',
       {
         confirmButtonText: '确定',
         cancelButtonText: '取消',
@@ -380,10 +291,10 @@ async function handleBatchConfigDownload() {
     const deviceIds = selectedDevices.value.map(d => d.device_id)
     const response = await batchOperation({
       device_ids: deviceIds,
-      operation: 'app_config_download'
+      operation: 'upload_configs'
     })
 
-    ElMessage.success(response.message || `批量下发配置命令已下发：成功 ${response.success_count} 个，失败 ${response.failed_count} 个`)
+    ElMessage.success(response.message || `批量获取配置命令已下发：成功 ${response.success_count} 个，失败 ${response.failed_count} 个`)
   } catch (error) {
     // 用户取消
   }

@@ -31,7 +31,8 @@ release/
 
 # Logs
 *.log
-./logs/*
+*.pid
+logs/
 
 # OS
 .DS_Store

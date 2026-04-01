@@ -6,7 +6,7 @@ device_name = "测试设备"
 
 [heartbeat]
 enabled = true
-interval = 60
+interval = 5
 timeout = 10
 retry_count = 3
 retry_interval = 5
@@ -29,5 +29,4 @@ config_files = ["/mnt/sdb1/updateApp/upgrade-client/client_config_arm32.toml"]
 [logging]
 level = "info"
 output = "stdout"
-log_file = "./logs/client.log"
 log_dir = "./logs"

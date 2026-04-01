@@ -10,8 +10,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"upgrade-client/internal/config"
@@ -468,39 +470,21 @@ func (c *Client) executeCommands(commands []map[string]interface{}) {
 			message = "重启命令已接收，需要手动重启应用"
 
 		case "app_config_download":
-			// 下载应用配置
 			err = c.downloadConfig("app_config", cmd["params"])
 			if err == nil {
 				message = "应用配置下载成功"
 			}
 
-		case "client_config_download":
-			// 下载客户端配置
-			err = c.downloadConfig("client_config", cmd["params"])
+		case "app_config_upload", "client_config_upload":
+			err = c.uploadManager.UploadConfigs()
 			if err == nil {
-				message = "客户端配置下载成功"
+				message = "配置文件上传成功"
 			}
 
-		case "app_config_upload":
-			// 上传应用配置
-			err = c.uploadConfig("app_config", cmd["params"])
+		case "upload_logs":
+			err = c.uploadManager.UploadLogs()
 			if err == nil {
-				message = "应用配置上传成功"
-			}
-
-		case "client_config_upload":
-			// 上传客户端配置
-			err = c.uploadConfig("client_config", cmd["params"])
-			if err == nil {
-				message = "客户端配置上传成功"
-			}
-
-		case "collect_logs", "logs_upload":
-			var logContent string
-			logContent, err = c.collectLogs()
-			if err == nil {
-				message = "日志收集成功"
-				log.Printf("已收集日志，长度: %d 字节", len(logContent))
+				message = "日志文件上传成功"
 			}
 
 		case "collect_db", "db_upload":
@@ -535,7 +519,9 @@ func (c *Client) executeCommands(commands []map[string]interface{}) {
 			if filename == "" {
 				err = fmt.Errorf("replace_config命令缺少filename参数")
 			} else {
-				err = c.downloadManager.DownloadAndReplaceConfig(filename)
+				// 根据 filename 在 config_files 中查找对应的完整路径
+				targetPath := c.findConfigFilePath(filename)
+				err = c.downloadManager.DownloadAndReplaceConfig(filename, targetPath)
 				if err == nil {
 					message = "配置文件替换成功"
 				}
@@ -579,23 +565,32 @@ func (c *Client) downloadConfig(configType string, params interface{}) error {
 	}
 
 	// 确保 URL 是完整的
-	if downloadURL[0] == '/' {
+	if len(downloadURL) > 0 && downloadURL[0] == '/' {
 		downloadURL = c.config.Client.ServerURL + downloadURL
 	}
 
-	// 确定保存路径
-	var configPath string
-	if configType == "client_config" {
-		// 客户端配置保存到客户端配置文件路径
-		configPath = "./client_config.toml"
-	} else {
-		// 应用配置保存到当前分区
-		currentPartition := c.partitionMgr.GetCurrentPartition()
-		partitionPath := c.partitionMgr.GetPartitionPath(currentPartition)
-		configPath = filepath.Join(partitionPath, "app_config.toml")
+	// 从 URL 中提取实际的 type 参数，用于确定保存路径
+	actualType := configType
+	if parsed, err := url.Parse(downloadURL); err == nil {
+		if t := parsed.Query().Get("type"); t != "" {
+			actualType = t
+		}
 	}
 
-	log.Printf("下载配置: type=%s, url=%s, path=%s", configType, downloadURL, configPath)
+	// 确定保存路径：先在 config_files 中查找，找不到再用默认逻辑
+	configPath := c.findConfigFilePath(actualType)
+	if configPath == "" {
+		if actualType == "client_config" || strings.HasPrefix(actualType, "client_config") {
+			configPath = "./client_config.toml"
+		} else {
+			// 默认保存到当前分区
+			currentPartition := c.partitionMgr.GetCurrentPartition()
+			partitionPath := c.partitionMgr.GetPartitionPath(currentPartition)
+			configPath = filepath.Join(partitionPath, actualType+".toml")
+		}
+	}
+
+	log.Printf("下载配置: type=%s, url=%s, path=%s", actualType, downloadURL, configPath)
 
 	if err := c.downloadFile(downloadURL, configPath); err != nil {
 		return fmt.Errorf("下载配置失败: %w", err)
@@ -903,6 +898,26 @@ func (c *Client) uploadDbs(dbContent []byte) error {
 
 	log.Printf("数据库已成功上传到服务器，大小: %d 字节", len(dbContent))
 	return nil
+}
+
+// findConfigFilePath 根据文件名在 config_files 配置中查找对应的完整路径
+// 匹配规则：文件名（不含扩展名）与 config_files 中路径的文件名（不含扩展名）相同
+// 如果未找到，返回空字符串（由 DownloadAndReplaceConfig 使用默认逻辑）
+func (c *Client) findConfigFilePath(filename string) string {
+	// 去掉扩展名用于匹配
+	baseName := strings.TrimSuffix(filename, filepath.Ext(filename))
+
+	for _, cfgPath := range c.config.Upload.ConfigFiles {
+		cfgBase := filepath.Base(cfgPath)
+		cfgBaseName := strings.TrimSuffix(cfgBase, filepath.Ext(cfgBase))
+		if cfgBaseName == baseName || cfgBase == filename {
+			log.Printf("找到配置文件路径: %s -> %s", filename, cfgPath)
+			return cfgPath
+		}
+	}
+
+	log.Printf("未在 config_files 中找到 %s 的路径，将使用默认路径", filename)
+	return ""
 }
 
 // ackCommand 回报命令执行结果
