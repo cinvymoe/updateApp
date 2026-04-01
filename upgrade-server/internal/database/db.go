@@ -97,10 +97,55 @@ func (db *DB) initTables() error {
 		FOREIGN KEY (group_id) REFERENCES device_groups(group_id) ON DELETE CASCADE
 	);
 
+	CREATE TABLE IF NOT EXISTS devices (
+		device_id TEXT PRIMARY KEY,
+		product_id TEXT NOT NULL,
+		group_id TEXT,
+		device_name TEXT,
+		current_version TEXT NOT NULL,
+		current_partition TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'online',
+		ip_address TEXT,
+		last_heartbeat DATETIME NOT NULL,
+		boot_time DATETIME,
+		uptime INTEGER DEFAULT 0,
+		registered_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		hardware_info TEXT,
+		os_info TEXT,
+		network_info TEXT,
+		upgrade_history TEXT,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE RESTRICT
+	);
+
+	CREATE TABLE IF NOT EXISTS command_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		command_id TEXT NOT NULL UNIQUE,
+		device_id TEXT NOT NULL,
+		type TEXT NOT NULL,
+		params TEXT,
+		priority INTEGER NOT NULL DEFAULT 0,
+		status TEXT NOT NULL,
+		created_at DATETIME NOT NULL,
+		sent_at DATETIME,
+		executed_at DATETIME,
+		expires_at DATETIME NOT NULL,
+		result TEXT,
+		error_message TEXT
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_product_versions_product_id ON product_versions(product_id);
 	CREATE INDEX IF NOT EXISTS idx_device_groups_product_id ON device_groups(product_id);
 	CREATE INDEX IF NOT EXISTS idx_device_group_members_group_id ON device_group_members(group_id);
 	CREATE INDEX IF NOT EXISTS idx_device_group_members_device_id ON device_group_members(device_id);
+	CREATE INDEX IF NOT EXISTS idx_devices_product_id ON devices(product_id);
+	CREATE INDEX IF NOT EXISTS idx_devices_group_id ON devices(group_id);
+	CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status);
+	CREATE INDEX IF NOT EXISTS idx_devices_last_heartbeat ON devices(last_heartbeat);
+	CREATE INDEX IF NOT EXISTS idx_command_history_device_id ON command_history(device_id);
+	CREATE INDEX IF NOT EXISTS idx_command_history_status ON command_history(status);
+	CREATE INDEX IF NOT EXISTS idx_command_history_created_at ON command_history(created_at);
 	`
 
 	_, err := db.conn.Exec(schema)

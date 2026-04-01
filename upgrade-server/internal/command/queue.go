@@ -14,6 +14,7 @@ type Queue struct {
 	commands map[string][]*Command // deviceID -> commands
 	mu       sync.RWMutex
 	config   *config.Config
+	onSave   func(*Command) // 保存到数据库的回调
 }
 
 // NewQueue 创建命令队列
@@ -24,10 +25,23 @@ func NewQueue(cfg *config.Config) *Queue {
 	}
 }
 
+// SetSaveCallback 设置保存回调
+func (q *Queue) SetSaveCallback(callback func(*Command)) {
+	q.onSave = callback
+}
+
 // AddCommand 添加命令
 func (q *Queue) AddCommand(deviceID, cmdType string, params map[string]interface{}, priority int) (*Command, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+
+	// 检查是否已存在相同类型的待处理命令
+	for _, existingCmd := range q.commands[deviceID] {
+		if existingCmd.Type == cmdType && existingCmd.Status == StatusPending {
+			// 相同类型的命令已存在，返回现有命令
+			return existingCmd, nil
+		}
+	}
 
 	now := time.Now()
 	expiresAt := now.Add(time.Duration(q.config.CommandQueue.DefaultCommandTimeout) * time.Second)
@@ -44,6 +58,12 @@ func (q *Queue) AddCommand(deviceID, cmdType string, params map[string]interface
 	}
 
 	q.commands[deviceID] = append(q.commands[deviceID], cmd)
+
+	// 保存到数据库
+	if q.onSave != nil {
+		q.onSave(cmd)
+	}
+
 	return cmd, nil
 }
 
@@ -84,6 +104,10 @@ func (q *Queue) MarkAsSent(commandIDs []string) {
 				if cmds[i].ID == id {
 					cmds[i].Status = StatusSent
 					cmds[i].SentAt = &now
+					// 更新数据库
+					if q.onSave != nil {
+						q.onSave(cmds[i])
+					}
 				}
 			}
 		}
@@ -103,6 +127,11 @@ func (q *Queue) UpdateStatus(commandID, status, message string) error {
 				cmds[i].Status = status
 				cmds[i].ExecutedAt = &now
 				cmds[i].Result = message
+
+				// 更新数据库
+				if q.onSave != nil {
+					q.onSave(cmds[i])
+				}
 
 				// 如果是终态，从队列移除
 				if status == StatusSuccess || status == StatusFailed {

@@ -4,9 +4,9 @@
 build:
 	go build -o bin/upgrade-server cmd/server/main.go
 
-# 运行服务器
-run:
-	go run cmd/server/main.go -config config.toml
+# 运行服务器（先编译）
+run: build
+	./bin/upgrade-server -config config.toml
 
 # 清理
 clean:

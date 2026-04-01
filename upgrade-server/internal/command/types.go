@@ -21,6 +21,8 @@ const (
 	TypeAppConfigDownload    = "app_config_download"
 	TypeAppConfigUpload      = "app_config_upload"
 	TypeDbUpload             = "db_upload"
+	TypeUploadDatabases      = "upload_databases"
+	TypeUploadConfigs        = "upload_configs"
 	TypeCollectLogs          = "collect_logs"
 )
 
@@ -33,6 +35,8 @@ const (
 	PriorityAppConfigDownload    = 5
 	PriorityAppConfigUpload      = 5
 	PriorityDbUpload             = 4
+	PriorityUploadDatabases      = 4
+	PriorityUploadConfigs        = 4
 	PriorityCollectLogs          = 3
 )
 

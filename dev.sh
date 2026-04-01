@@ -17,16 +17,6 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
-# 检查后端是否已编译
-if [ ! -f "upgrade-server/bin/upgrade-server" ]; then
-    echo -e "${YELLOW}后端未编译，正在编译...${NC}"
-    cd upgrade-server
-    make build
-    cd ..
-    echo -e "${GREEN}后端编译完成${NC}"
-    echo ""
-fi
-
 # 检查前端依赖是否已安装
 if [ ! -d "upgrade-web/node_modules" ]; then
     echo -e "${YELLOW}前端依赖未安装，正在安装...${NC}"
@@ -61,7 +51,7 @@ trap cleanup INT TERM
 # 启动后端服务器
 echo -e "${BLUE}[后端] 启动中...${NC}"
 cd upgrade-server
-./bin/upgrade-server -config config.toml &
+make run &
 SERVER_PID=$!
 cd ..
 

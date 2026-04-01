@@ -55,16 +55,25 @@ echo "后端地址: http://localhost:8080"
 echo "日志文件: logs/server.log"
 echo ""
 
-# 等待后端启动
+# 等待后端启动并检查健康状态
 echo "等待后端服务器启动..."
-sleep 3
-
-# 检查后端是否启动成功
-if ! kill -0 $SERVER_PID 2>/dev/null; then
-    echo -e "${RED}后端服务器启动失败！${NC}"
-    echo "请查看日志: logs/server.log"
-    exit 1
-fi
+for i in {1..10}; do
+    sleep 1
+    if ! kill -0 $SERVER_PID 2>/dev/null; then
+        echo -e "${RED}后端服务器启动失败！${NC}"
+        echo "请查看日志: logs/server.log"
+        exit 1
+    fi
+    # 尝试访问后端健康检查接口
+    if curl -s http://localhost:8080 > /dev/null 2>&1; then
+        echo -e "${GREEN}后端服务器启动成功！${NC}"
+        break
+    fi
+    if [ $i -eq 10 ]; then
+        echo -e "${YELLOW}后端服务器可能还在启动中，继续启动前端...${NC}"
+    fi
+done
+echo ""
 
 # 启动前端开发服务器
 echo -e "${GREEN}[2/2] 启动前端开发服务器...${NC}"

@@ -1,10 +1,8 @@
 [client]
 server_url = "http://localhost:8080"
-product_id = "product-a"
-device_id = "device-001"
-device_name = "测试设备 001"
-# check_interval 已废弃 - 升级现在通过心跳命令触发，不再定期检查
-# check_interval = 300
+product_id = "test"
+device_id = "9415b99748627a01"
+device_name = "测试设备"
 
 [heartbeat]
 enabled = true
@@ -20,10 +18,16 @@ collect_disk = true
 
 [storage]
 data_dir = "./data"
+db_dir = "./db"
 max_rollback = 3
 upgrade_history_limit = 10
+
+[upload]
+database_files = ["./db/example.db", "./db1/example1.db"]
+config_files = ["/mnt/sdb1/updateApp/upgrade-client/client_config_arm32.toml"]
 
 [logging]
 level = "info"
 output = "stdout"
 log_file = "./logs/client.log"
+log_dir = "./logs"

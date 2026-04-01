@@ -1,10 +1,16 @@
 package api
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"database/sql"
 	"fmt"
+	"io"
+	"log"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 	"upgrade-server/internal/command"
 	"upgrade-server/internal/config"
@@ -411,6 +417,186 @@ func (h *Handler) ListConfigHistory(c *gin.Context) {
 	})
 }
 
+// ListDeviceConfigs 列出设备的所有配置文件
+func (h *Handler) ListDeviceConfigs(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	// 查找所有 .toml 配置文件
+	var configs []gin.H
+	configTypes := []string{"app_config", "client_config"}
+
+	for _, configType := range configTypes {
+		configPath := h.storageManager.GetDeviceConfigPath(deviceID, configType)
+
+		if h.storageManager.FileExists(configPath) {
+			fileInfo, err := h.storageManager.GetFileInfo(configPath)
+			if err == nil {
+				configs = append(configs, gin.H{
+					"type":        configType,
+					"name":        configType + ".toml",
+					"size":        fileInfo.Size,
+					"modified_at": fileInfo.ModifiedAt,
+					"path":        configPath,
+				})
+			}
+		}
+	}
+
+	c.JSON(200, gin.H{
+		"device_id": deviceID,
+		"configs":   configs,
+		"total":     len(configs),
+	})
+}
+
+// GetDeviceConfig 获取设备配置文件内容
+func (h *Handler) GetDeviceConfig(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	configType := c.DefaultQuery("type", "app_config")
+
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	configPath := h.storageManager.GetDeviceConfigPath(deviceID, configType)
+
+	if !h.storageManager.FileExists(configPath) {
+		c.JSON(404, gin.H{"error": "config file not found"})
+		return
+	}
+
+	// 读取配置文件内容
+	content, err := os.ReadFile(configPath)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to read config: %v", err)})
+		return
+	}
+
+	fileInfo, _ := h.storageManager.GetFileInfo(configPath)
+
+	c.JSON(200, gin.H{
+		"device_id":   deviceID,
+		"type":        configType,
+		"content":     string(content),
+		"size":        fileInfo.Size,
+		"modified_at": fileInfo.ModifiedAt,
+	})
+}
+
+// SaveDeviceConfig 保存设备配置文件（不下发）
+func (h *Handler) SaveDeviceConfig(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	configType := c.DefaultQuery("type", "app_config")
+
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	// 备份旧配置
+	h.storageManager.BackupConfig(deviceID, configType)
+
+	// 保存新配置
+	configPath := h.storageManager.GetDeviceConfigPath(deviceID, configType)
+	if err := h.storageManager.SaveFile(configPath, c.Request.Body); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to save config: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"success":   true,
+		"device_id": deviceID,
+		"type":      configType,
+		"message":   "配置已保存，使用下发按钮将配置发送到设备",
+	})
+}
+
+// DownloadDeviceConfigToDevice 下发配置到设备
+func (h *Handler) DownloadDeviceConfigToDevice(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	configType := c.DefaultQuery("type", "app_config")
+
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	// 检查配置文件是否存在
+	configPath := h.storageManager.GetDeviceConfigPath(deviceID, configType)
+	if !h.storageManager.FileExists(configPath) {
+		c.JSON(404, gin.H{"error": "config file not found, please save config first"})
+		return
+	}
+
+	// 创建配置下发命令
+	cmdType := command.TypeAppConfigDownload
+	priority := command.PriorityAppConfigDownload
+	if configType == "client_config" {
+		cmdType = command.TypeClientConfigDownload
+		priority = command.PriorityClientConfigDownload
+	}
+
+	params := map[string]interface{}{
+		"download_url": "/api/download/config?device_id=" + deviceID + "&type=" + configType,
+	}
+
+	cmd, err := h.commandQueue.AddCommand(deviceID, cmdType, params, priority)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create command: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"success":    true,
+		"device_id":  deviceID,
+		"type":       configType,
+		"command_id": cmd.ID,
+		"message":    "配置下发命令已创建，将在下次心跳时发送到设备",
+	})
+}
+
+// RequestDeviceConfigFromDevice 从设备获取配置
+func (h *Handler) RequestDeviceConfigFromDevice(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	configType := c.DefaultQuery("type", "app_config")
+
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	// 创建配置上传命令
+	cmdType := command.TypeAppConfigUpload
+	priority := command.PriorityAppConfigUpload
+	if configType == "client_config" {
+		cmdType = command.TypeClientConfigUpload
+		priority = command.PriorityClientConfigUpload
+	}
+
+	params := map[string]interface{}{
+		"upload_url": "/api/device/config/upload?device_id=" + deviceID + "&type=" + configType,
+	}
+
+	cmd, err := h.commandQueue.AddCommand(deviceID, cmdType, params, priority)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create command: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"success":    true,
+		"device_id":  deviceID,
+		"type":       configType,
+		"command_id": cmd.ID,
+		"message":    "配置获取命令已创建，设备将在下次心跳时上传配置",
+	})
+}
+
 // 文件上传管理 API
 
 // UploadLogs 设备上传日志
@@ -421,26 +607,87 @@ func (h *Handler) UploadLogs(c *gin.Context) {
 		return
 	}
 
-	// 生成文件名
+	// 生成时间戳文件夹名
 	timestamp := time.Now().Format("2006-01-02-150405")
-	filename := fmt.Sprintf("app.log.%s.gz", timestamp)
 
-	// 保存文件
+	// 创建设备日志上传目录
 	uploadsDir := h.storageManager.GetDeviceUploadsDir(deviceID, "logs")
-	filePath := filepath.Join(uploadsDir, filename)
+	timestampDir := filepath.Join(uploadsDir, timestamp)
 
-	if err := h.storageManager.SaveFile(filePath, c.Request.Body); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+	if err := os.MkdirAll(timestampDir, 0755); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("创建目录失败: %v", err)})
 		return
 	}
 
-	fileInfo, _ := h.storageManager.GetFileInfo(filePath)
+	// 读取上传的 gzip 压缩数据
+	gzReader, err := gzip.NewReader(c.Request.Body)
+	if err != nil {
+		c.JSON(400, gin.H{"error": fmt.Sprintf("解压 gzip 失败: %v", err)})
+		return
+	}
+	defer gzReader.Close()
+
+	// 解压 tar 包
+	tarReader := tar.NewReader(gzReader)
+
+	var fileCount int
+	var totalSize int64
+	savedFiles := []string{}
+
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 tar 失败: %v", err)})
+			return
+		}
+
+		// 只处理普通文件
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+
+		// 保存文件
+		filename := filepath.Base(header.Name) // 防止路径遍历攻击
+		filePath := filepath.Join(timestampDir, filename)
+
+		outFile, err := os.Create(filePath)
+		if err != nil {
+			log.Printf("创建文件失败 %s: %v", filePath, err)
+			continue
+		}
+
+		written, err := io.Copy(outFile, tarReader)
+		outFile.Close()
+
+		if err != nil {
+			log.Printf("写入文件失败 %s: %v", filePath, err)
+			os.Remove(filePath)
+			continue
+		}
+
+		fileCount++
+		totalSize += written
+		savedFiles = append(savedFiles, filename)
+		log.Printf("已保存日志文件: %s，大小: %d 字节", filename, written)
+	}
+
+	if fileCount == 0 {
+		c.JSON(400, gin.H{"error": "未找到任何日志文件"})
+		return
+	}
 
 	c.JSON(200, gin.H{
-		"success":   true,
-		"file_path": filepath.Join("uploads", "logs", filename),
-		"file_size": fileInfo.Size,
-		"saved_at":  time.Now(),
+		"success":     true,
+		"device_id":   deviceID,
+		"timestamp":   timestamp,
+		"file_count":  fileCount,
+		"total_size":  totalSize,
+		"saved_files": savedFiles,
+		"upload_dir":  filepath.Join("uploads", "logs", timestamp),
+		"saved_at":    time.Now(),
 	})
 }
 
@@ -452,46 +699,87 @@ func (h *Handler) UploadDb(c *gin.Context) {
 		return
 	}
 
-	// 生成文件名
+	// 生成时间戳文件夹名
 	timestamp := time.Now().Format("2006-01-02-150405")
-	filename := fmt.Sprintf("app.db.%s", timestamp)
 
-	// 保存文件
+	// 创建设备数据库上传目录
 	uploadsDir := h.storageManager.GetDeviceUploadsDir(deviceID, "database")
-	filePath := filepath.Join(uploadsDir, filename)
+	timestampDir := filepath.Join(uploadsDir, timestamp)
 
-	if err := h.storageManager.SaveFile(filePath, c.Request.Body); err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+	if err := os.MkdirAll(timestampDir, 0755); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("创建目录失败: %v", err)})
 		return
 	}
 
-	fileInfo, _ := h.storageManager.GetFileInfo(filePath)
+	// 读取上传的 gzip 压缩数据
+	gzReader, err := gzip.NewReader(c.Request.Body)
+	if err != nil {
+		c.JSON(400, gin.H{"error": fmt.Sprintf("解压 gzip 失败: %v", err)})
+		return
+	}
+	defer gzReader.Close()
 
-	// 检查数据库文件数量，超过限制则删除最旧的
-	files, _ := h.storageManager.ListFiles(uploadsDir)
-	deletedCount := 0
-	if len(files) > h.config.FileManagement.MaxDbFilesPerDevice {
-		// 按时间排序
-		sort.Slice(files, func(i, j int) bool {
-			return files[i].ModifiedAt.Before(files[j].ModifiedAt)
-		})
+	// 解压 tar 包
+	tarReader := tar.NewReader(gzReader)
 
-		// 删除最旧的文件
-		toDelete := len(files) - h.config.FileManagement.MaxDbFilesPerDevice
-		for i := 0; i < toDelete; i++ {
-			oldPath := filepath.Join(uploadsDir, files[i].Name)
-			h.storageManager.DeleteFile(oldPath)
-			deletedCount++
+	var fileCount int
+	var totalSize int64
+	savedFiles := []string{}
+
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
 		}
+		if err != nil {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("读取 tar 失败: %v", err)})
+			return
+		}
+
+		// 只处理普通文件
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+
+		// 保存文件
+		filename := filepath.Base(header.Name) // 防止路径遍历攻击
+		filePath := filepath.Join(timestampDir, filename)
+
+		outFile, err := os.Create(filePath)
+		if err != nil {
+			log.Printf("创建文件失败 %s: %v", filePath, err)
+			continue
+		}
+
+		written, err := io.Copy(outFile, tarReader)
+		outFile.Close()
+
+		if err != nil {
+			log.Printf("写入文件失败 %s: %v", filePath, err)
+			os.Remove(filePath)
+			continue
+		}
+
+		fileCount++
+		totalSize += written
+		savedFiles = append(savedFiles, filename)
+		log.Printf("已保存数据库文件: %s，大小: %d 字节", filename, written)
+	}
+
+	if fileCount == 0 {
+		c.JSON(400, gin.H{"error": "未找到任何数据库文件"})
+		return
 	}
 
 	c.JSON(200, gin.H{
-		"success":       true,
-		"file_path":     filepath.Join("uploads", "database", filename),
-		"file_size":     fileInfo.Size,
-		"saved_at":      time.Now(),
-		"total_count":   len(files) - deletedCount + 1,
-		"deleted_count": deletedCount,
+		"success":     true,
+		"device_id":   deviceID,
+		"timestamp":   timestamp,
+		"file_count":  fileCount,
+		"total_size":  totalSize,
+		"saved_files": savedFiles,
+		"upload_dir":  filepath.Join("uploads", "database", timestamp),
+		"saved_at":    time.Now(),
 	})
 }
 
@@ -590,7 +878,7 @@ func (h *Handler) RequestLogs(c *gin.Context) {
 	c.JSON(200, gin.H{"success": true})
 }
 
-// RequestDb 请求设备上传数据库
+// RequestDb 请求设备上传数据库（旧接口，tar.gz 方式）
 func (h *Handler) RequestDb(c *gin.Context) {
 	deviceID := c.Query("device_id")
 	if deviceID == "" {
@@ -605,6 +893,201 @@ func (h *Handler) RequestDb(c *gin.Context) {
 	h.commandQueue.AddCommand(deviceID, command.TypeDbUpload, params, command.PriorityDbUpload)
 
 	c.JSON(200, gin.H{"success": true})
+}
+
+// RequestUploadDatabases 请求设备上传数据库（新接口，multipart 多文件方式，读取 database_files 配置）
+func (h *Handler) RequestUploadDatabases(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	params := map[string]interface{}{}
+	h.commandQueue.AddCommand(deviceID, command.TypeUploadDatabases, params, command.PriorityUploadDatabases)
+
+	c.JSON(200, gin.H{"success": true})
+}
+
+// RequestUploadConfigs 请求设备上传配置文件（读取 config_files 配置）
+func (h *Handler) RequestUploadConfigs(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	params := map[string]interface{}{}
+	h.commandQueue.AddCommand(deviceID, command.TypeUploadConfigs, params, command.PriorityUploadConfigs)
+
+	c.JSON(200, gin.H{"success": true})
+}
+
+// HandleMultiFileUpload handles multi-file uploads for databases and configs.
+// Supports multipart/form-data with multiple files in a single request.
+// Route: POST /api/device/uploads/:type?device_id={id}
+// where type is "database" or "config"
+func (h *Handler) HandleMultiFileUpload(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	uploadType := c.Param("type") // "database" or "config"
+
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	if uploadType != "database" && uploadType != "config" {
+		c.JSON(400, gin.H{"error": "invalid upload type, must be 'database' or 'config'"})
+		return
+	}
+
+	// Parse multipart form (max 32MB)
+	maxSize := int64(32 << 20) // 32MB
+	if err := c.Request.ParseMultipartForm(maxSize); err != nil {
+		c.JSON(400, gin.H{"error": fmt.Sprintf("failed to parse multipart form: %v", err)})
+		return
+	}
+
+	// Get all files from the "files" field
+	form := c.Request.MultipartForm
+	files, ok := form.File["files"]
+	if !ok || len(files) == 0 {
+		c.JSON(400, gin.H{"error": "no files provided"})
+		return
+	}
+
+	// Validate file types based on upload type
+	for _, file := range files {
+		filename := file.Filename
+		if uploadType == "database" && !strings.HasSuffix(filename, ".db") {
+			c.JSON(400, gin.H{"error": fmt.Sprintf("invalid file type for database upload: %s (expected .db)", filename)})
+			return
+		}
+		if uploadType == "config" && !strings.HasSuffix(filename, ".toml") {
+			c.JSON(400, gin.H{"error": fmt.Sprintf("invalid file type for config upload: %s (expected .toml)", filename)})
+			return
+		}
+	}
+
+	// Generate timestamped directory
+	timestamp := time.Now().Format("2006-01-02-150405")
+	uploadsDir := h.storageManager.GetDeviceUploadsDir(deviceID, uploadType)
+	timestampDir := filepath.Join(uploadsDir, timestamp)
+
+	if err := os.MkdirAll(timestampDir, 0755); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create upload directory: %v", err)})
+		return
+	}
+
+	// Save each file
+	var uploadedFiles []gin.H
+	var totalSize int64
+	var fileCount int
+	var errors []string
+
+	for _, fileHeader := range files {
+		// Open the uploaded file
+		file, err := fileHeader.Open()
+		if err != nil {
+			errors = append(errors, fmt.Sprintf("failed to open %s: %v", fileHeader.Filename, err))
+			continue
+		}
+
+		// Create destination file (preserve original filename)
+		destPath := filepath.Join(timestampDir, filepath.Base(fileHeader.Filename))
+		destFile, err := os.Create(destPath)
+		if err != nil {
+			file.Close()
+			errors = append(errors, fmt.Sprintf("failed to create %s: %v", fileHeader.Filename, err))
+			continue
+		}
+
+		// Copy file content
+		written, err := io.Copy(destFile, file)
+		file.Close()
+		destFile.Close()
+
+		if err != nil {
+			errors = append(errors, fmt.Sprintf("failed to write %s: %v", fileHeader.Filename, err))
+			continue
+		}
+
+		uploadedFiles = append(uploadedFiles, gin.H{
+			"filename": fileHeader.Filename,
+			"size":     written,
+			"path":     filepath.Join("uploads", uploadType, timestamp, fileHeader.Filename),
+		})
+		totalSize += written
+		fileCount++
+		log.Printf("Uploaded file: %s (%d bytes) for device %s", fileHeader.Filename, written, deviceID)
+	}
+
+	// Audit logging
+	log.Printf("Multi-file upload: device=%s, type=%s, files=%d, total_bytes=%d", deviceID, uploadType, fileCount, totalSize)
+
+	// Return response
+	response := gin.H{
+		"success":        len(errors) == 0,
+		"device_id":      deviceID,
+		"upload_type":    uploadType,
+		"timestamp":      timestamp,
+		"file_count":     fileCount,
+		"total_size":     totalSize,
+		"uploaded_files": uploadedFiles,
+		"upload_dir":     filepath.Join("uploads", uploadType, timestamp),
+		"saved_at":       time.Now(),
+	}
+
+	if len(errors) > 0 {
+		response["errors"] = errors
+		if fileCount == 0 {
+			c.JSON(500, gin.H{"error": "all file uploads failed", "details": errors})
+			return
+		}
+	}
+
+	c.JSON(200, response)
+}
+
+// HandleConfigDownload handles config file download requests.
+// Route: GET /api/download/config?device_id={id}&filename={name}
+func (h *Handler) HandleConfigDownload(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	filename := c.Query("filename")
+
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	if filename == "" {
+		c.JSON(400, gin.H{"error": "filename is required"})
+		return
+	}
+
+	// Get config type from filename (strip .toml extension)
+	configType := strings.TrimSuffix(filename, ".toml")
+	if configType == "" {
+		configType = "app_config"
+	}
+
+	// Try to get the config file
+	content, fileInfo, err := h.storageManager.GetConfigFile(deviceID, configType)
+	if err != nil {
+		c.JSON(404, gin.H{"error": fmt.Sprintf("config file not found: %v", err)})
+		return
+	}
+
+	// Set response headers
+	c.Header("Content-Type", "application/octet-stream")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", fileInfo.Name))
+	c.Header("Content-Length", fmt.Sprintf("%d", fileInfo.Size))
+
+	// Write file content
+	c.Data(200, "application/octet-stream", content)
+
+	// Audit logging
+	log.Printf("Config download: device=%s, file=%s, size=%d", deviceID, fileInfo.Name, fileInfo.Size)
 }
 
 // TriggerUpgrade 触发设备升级
@@ -666,6 +1149,141 @@ func (h *Handler) TriggerUpgrade(c *gin.Context) {
 	})
 }
 
+// BatchOperation 批量操作
+func (h *Handler) BatchOperation(c *gin.Context) {
+	var req struct {
+		DeviceIDs []string               `json:"device_ids" binding:"required,min=1"`
+		Operation string                 `json:"operation" binding:"required"`
+		Params    map[string]interface{} `json:"params"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
+
+	// 验证操作类型
+	var cmdType string
+	var priority int
+	switch req.Operation {
+	case "upgrade":
+		cmdType = command.TypeUpgrade
+		priority = command.PriorityUpgrade
+	case "restart":
+		cmdType = command.TypeRestart
+		priority = command.PriorityRestart
+	case "client_config_download":
+		cmdType = command.TypeClientConfigDownload
+		priority = command.PriorityClientConfigDownload
+	case "app_config_download":
+		cmdType = command.TypeAppConfigDownload
+		priority = command.PriorityAppConfigDownload
+	case "collect_logs":
+		cmdType = command.TypeCollectLogs
+		priority = command.PriorityCollectLogs
+	case "db_upload":
+		cmdType = command.TypeDbUpload
+		priority = command.PriorityDbUpload
+	case "upload_databases":
+		cmdType = command.TypeUploadDatabases
+		priority = command.PriorityUploadDatabases
+	case "upload_configs":
+		cmdType = command.TypeUploadConfigs
+		priority = command.PriorityUploadConfigs
+	default:
+		c.JSON(400, gin.H{"error": "invalid operation type"})
+		return
+	}
+
+	// 批量创建命令
+	results := make([]map[string]interface{}, 0, len(req.DeviceIDs))
+	successCount := 0
+	failedCount := 0
+
+	for _, deviceID := range req.DeviceIDs {
+		result := map[string]interface{}{
+			"device_id": deviceID,
+		}
+
+		// 检查设备是否存在
+		device, exists := h.deviceManager.GetDevice(deviceID)
+		if !exists {
+			result["success"] = false
+			result["error"] = "device not found"
+			failedCount++
+			results = append(results, result)
+			continue
+		}
+
+		// 对于升级操作，需要额外验证
+		if req.Operation == "upgrade" {
+			targetVersion, ok := req.Params["target_version"].(string)
+			if !ok || targetVersion == "" {
+				result["success"] = false
+				result["error"] = "target_version is required for upgrade"
+				failedCount++
+				results = append(results, result)
+				continue
+			}
+
+			// 获取产品 ID
+			productID := device.ProductID
+			if pid, ok := req.Params["product_id"].(string); ok && pid != "" {
+				productID = pid
+			}
+
+			// 检查产品和版本是否存在
+			product := h.config.GetProductByID(productID)
+			if product == nil || !product.Enabled {
+				result["success"] = false
+				result["error"] = "product not found or disabled"
+				failedCount++
+				results = append(results, result)
+				continue
+			}
+
+			// 检查版本文件是否存在
+			binPath := h.storageManager.GetProductFilePath(productID, targetVersion, "app.bin")
+			if !h.storageManager.FileExists(binPath) {
+				result["success"] = false
+				result["error"] = "target version not found"
+				failedCount++
+				results = append(results, result)
+				continue
+			}
+
+			// 确保 params 中包含 product_id
+			if req.Params == nil {
+				req.Params = make(map[string]interface{})
+			}
+			req.Params["product_id"] = productID
+		}
+
+		// 创建命令
+		cmd, err := h.commandQueue.AddCommand(deviceID, cmdType, req.Params, priority)
+		if err != nil {
+			result["success"] = false
+			result["error"] = err.Error()
+			failedCount++
+		} else {
+			result["success"] = true
+			result["command_id"] = cmd.ID
+			successCount++
+		}
+
+		results = append(results, result)
+	}
+
+	c.JSON(200, gin.H{
+		"success":       true,
+		"total":         len(req.DeviceIDs),
+		"success_count": successCount,
+		"failed_count":  failedCount,
+		"results":       results,
+		"message":       fmt.Sprintf("批量操作完成：成功 %d 个，失败 %d 个", successCount, failedCount),
+	})
+}
+
 // 产品管理 API
 
 // CreateProduct 创建产品
@@ -685,9 +1303,9 @@ func (h *Handler) CreateProduct(c *gin.Context) {
 		ID:          req.ID,
 		Name:        req.Name,
 		Description: req.Description,
-		Version:     "",        // 初始版本为空
-		Enabled:     true,      // 默认启用
-		AutoUpgrade: false,     // 默认不自动升级
+		Version:     "",    // 初始版本为空
+		Enabled:     true,  // 默认启用
+		AutoUpgrade: false, // 默认不自动升级
 	}
 
 	if err := h.db.CreateProduct(product); err != nil {
@@ -951,5 +1569,154 @@ func (h *Handler) UploadProductBinary(c *gin.Context) {
 		"message":   "file uploaded successfully",
 		"file_path": filePath,
 		"file_size": file.Size,
+	})
+}
+
+// 命令历史管理 API
+
+// ListCommandHistory 列出命令历史
+func (h *Handler) ListCommandHistory(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	status := c.Query("status")
+	page := c.DefaultQuery("page", "1")
+	pageSize := c.DefaultQuery("page_size", "20")
+
+	var pageInt, pageSizeInt int
+	fmt.Sscanf(page, "%d", &pageInt)
+	fmt.Sscanf(pageSize, "%d", &pageSizeInt)
+
+	if pageInt < 1 {
+		pageInt = 1
+	}
+	if pageSizeInt < 1 || pageSizeInt > 100 {
+		pageSizeInt = 20
+	}
+
+	offset := (pageInt - 1) * pageSizeInt
+
+	commands, total, err := h.db.ListCommandHistory(deviceID, status, pageSizeInt, offset)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to list command history: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"commands":   commands,
+		"total":      total,
+		"page":       pageInt,
+		"page_size":  pageSizeInt,
+		"total_page": (total + pageSizeInt - 1) / pageSizeInt,
+	})
+}
+
+// GetCommandHistoryDetail 获取命令历史详情
+func (h *Handler) GetCommandHistoryDetail(c *gin.Context) {
+	commandID := c.Param("command_id")
+
+	cmd, err := h.db.GetCommandHistory(commandID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "command not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get command: %v", err)})
+		}
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"command": cmd,
+	})
+}
+
+// DeleteCommandHistory 删除命令历史
+func (h *Handler) DeleteCommandHistoryRecord(c *gin.Context) {
+	commandID := c.Param("command_id")
+
+	if err := h.db.DeleteCommandHistory(commandID); err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "command not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to delete command: %v", err)})
+		}
+		return
+	}
+
+	c.JSON(200, gin.H{"success": true})
+}
+
+// GetCommandStatistics 获取命令统计
+func (h *Handler) GetCommandStatistics(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	startTime := c.DefaultQuery("start_time", time.Now().AddDate(0, 0, -7).Format(time.RFC3339))
+	endTime := c.DefaultQuery("end_time", time.Now().Format(time.RFC3339))
+
+	start, err := time.Parse(time.RFC3339, startTime)
+	if err != nil {
+		c.JSON(400, gin.H{"error": "invalid start_time format"})
+		return
+	}
+
+	end, err := time.Parse(time.RFC3339, endTime)
+	if err != nil {
+		c.JSON(400, gin.H{"error": "invalid end_time format"})
+		return
+	}
+
+	stats, err := h.db.GetCommandStatistics(deviceID, start, end)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get statistics: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"statistics": stats,
+		"start_time": start,
+		"end_time":   end,
+	})
+}
+
+// CleanupCommandHistory 清理旧的命令历史
+func (h *Handler) CleanupCommandHistory(c *gin.Context) {
+	days := c.DefaultQuery("days", "30")
+	var daysInt int
+	fmt.Sscanf(days, "%d", &daysInt)
+
+	if daysInt < 1 {
+		c.JSON(400, gin.H{"error": "days must be greater than 0"})
+		return
+	}
+
+	count, err := h.db.CleanupOldCommandHistory(daysInt)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to cleanup: %v", err)})
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"success": true,
+		"deleted": count,
+		"message": fmt.Sprintf("已清理 %d 天前的 %d 条命令历史", daysInt, count),
+	})
+}
+
+// GetAllPendingCommands 获取所有待处理命令（用于命令队列页面）
+func (h *Handler) GetAllPendingCommands(c *gin.Context) {
+	// 从内存队列获取所有待处理命令
+	allCommands := make(map[string]interface{})
+	devices := h.deviceManager.ListDevices()
+
+	for _, device := range devices {
+		commands := h.commandQueue.ListCommands(device.DeviceID)
+		if len(commands) > 0 {
+			allCommands[device.DeviceID] = gin.H{
+				"device_name": device.DeviceName,
+				"commands":    commands,
+			}
+		}
+	}
+
+	c.JSON(200, gin.H{
+		"pending_commands": allCommands,
+		"total_devices":    len(allCommands),
 	})
 }

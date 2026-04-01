@@ -1,4 +1,8 @@
-.PHONY: build build-arm clean run test
+.PHONY: build build-arm clean run test init
+
+# 初始化（创建目录和配置文件）
+init:
+	@bash scripts/init.sh
 
 # 本地编译
 build:
@@ -14,9 +18,9 @@ clean:
 	rm -rf data/
 	rm -rf logs/
 
-# 运行
-run:
-	go run cmd/client/main.go -config client_config.toml
+# 运行（先编译）
+run: build
+	./upgrade-client -config client_config.toml
 
 # 测试
 test:

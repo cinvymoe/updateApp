@@ -349,7 +349,106 @@ Content-Type: application/octet-stream
 }
 ```
 
-### 3. 列出上传文件
+### 3. 多文件上传（数据库/配置文件）
+
+支持一次性上传多个文件，使用 `multipart/form-data` 格式。
+
+```http
+POST /api/device/uploads/database?device_id=device-001
+Content-Type: multipart/form-data; boundary=----WebKitFormBoundary
+
+------WebKitFormBoundary
+Content-Disposition: form-data; name="files"; filename="app.db"
+Content-Type: application/octet-stream
+
+[数据库文件二进制内容]
+------WebKitFormBoundary
+Content-Disposition: form-data; name="files"; filename="cache.db"
+Content-Type: application/octet-stream
+
+[数据库文件二进制内容]
+------WebKitFormBoundary--
+```
+
+**路由：**
+- 数据库上传：`POST /api/device/uploads/database?device_id={id}`
+- 配置上传：`POST /api/device/uploads/config?device_id={id}`
+
+**请求参数：**
+| 参数 | 类型 | 必需 | 说明 |
+|------|------|------|------|
+| device_id | string | 是 | 设备 ID |
+| files | multipart | 是 | 文件列表（字段名：files） |
+
+**响应示例：**
+```json
+{
+  "success": true,
+  "device_id": "device-001",
+  "upload_type": "database",
+  "timestamp": "2026-03-27-100000",
+  "file_count": 2,
+  "total_size": 3072000,
+  "uploaded_files": [
+    {
+      "filename": "app.db",
+      "size": 2048576,
+      "path": "uploads/database/2026-03-27-100000/app.db"
+    },
+    {
+      "filename": "cache.db",
+      "size": 1023424,
+      "path": "uploads/database/2026-03-27-100000/cache.db"
+    }
+  ],
+  "upload_dir": "uploads/database/2026-03-27-100000",
+  "saved_at": "2026-03-27T10:00:00Z"
+}
+```
+
+**错误响应示例：**
+
+文件类型不匹配：
+```json
+{
+  "error": "invalid file type for database upload: config.toml (expected .db)"
+}
+```
+
+缺少设备 ID：
+```json
+{
+  "error": "device_id is required"
+}
+```
+
+### 4. 配置文件下载
+
+通过文件名下载指定配置文件。
+
+```http
+GET /api/download/config?device_id=device-001&filename=app_config.toml
+```
+
+**请求参数：**
+| 参数 | 类型 | 必需 | 说明 |
+|------|------|------|------|
+| device_id | string | 是 | 设备 ID |
+| filename | string | 是 | 配置文件名 |
+
+**响应头：**
+- `Content-Type: application/octet-stream`
+- `Content-Disposition: attachment; filename=app_config.toml`
+- `Content-Length: {file_size}`
+
+**错误响应：**
+```json
+{
+  "error": "config file not found: /path/to/config"
+}
+```
+
+### 5. 列出上传文件
 
 ```http
 GET /api/device/uploads?device_id=device-001&type=logs

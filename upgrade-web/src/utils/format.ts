@@ -26,6 +26,13 @@ export function formatTime(time: string | Date): string {
 }
 
 /**
+ * 格式化日期时间（别名）
+ */
+export function formatDateTime(time: string | Date): string {
+  return formatTime(time)
+}
+
+/**
  * 格式化相对时间
  */
 export function formatRelativeTime(time: string | Date): string {

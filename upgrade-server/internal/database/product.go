@@ -17,6 +17,16 @@ type Product struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// GetID 实现接口方法
+func (p *Product) GetID() string {
+	return p.ID
+}
+
+// IsEnabled 实现接口方法
+func (p *Product) IsEnabled() bool {
+	return p.Enabled
+}
+
 // ProductVersion 产品版本模型
 type ProductVersion struct {
 	ID           int64     `json:"id"`
@@ -268,4 +278,28 @@ func boolToInt(b bool) int {
 
 func intToBool(i int) bool {
 	return i != 0
+}
+
+// ProductAdapter 产品适配器，用于实现设备管理器的接口
+type ProductAdapter struct {
+	*Product
+}
+
+// GetID 实现接口
+func (pa *ProductAdapter) GetID() string {
+	return pa.ID
+}
+
+// IsEnabled 实现接口
+func (pa *ProductAdapter) IsEnabled() bool {
+	return pa.Enabled
+}
+
+// GetProductForDevice 为设备管理器提供产品信息
+func (db *DB) GetProductForDevice(id string) (interface{ GetID() string; IsEnabled() bool }, error) {
+	product, err := db.GetProduct(id)
+	if err != nil {
+		return nil, err
+	}
+	return &ProductAdapter{Product: product}, nil
 }

@@ -74,3 +74,65 @@ export function sendConfigDownloadCommand(deviceId: string, type: 'app_config' |
     type
   })
 }
+
+/**
+ * 批量操作
+ */
+export function batchOperation(data: {
+  device_ids: string[]
+  operation: 'upgrade' | 'restart' | 'client_config_download' | 'app_config_download' | 'collect_logs' | 'db_upload'
+  params?: Record<string, any>
+}) {
+  return request.post('/devices/batch', data)
+}
+
+/**
+ * 获取命令历史列表
+ */
+export function getCommandHistory(params?: {
+  device_id?: string
+  status?: string
+  page?: number
+  page_size?: number
+}) {
+  return request.get('/commands/history', { params })
+}
+
+/**
+ * 获取命令历史详情
+ */
+export function getCommandHistoryDetail(commandId: string) {
+  return request.get(`/commands/history/${commandId}`)
+}
+
+/**
+ * 删除命令历史
+ */
+export function deleteCommandHistory(commandId: string) {
+  return request.delete(`/commands/history/${commandId}`)
+}
+
+/**
+ * 获取命令统计
+ */
+export function getCommandStatistics(params?: {
+  device_id?: string
+  start_time?: string
+  end_time?: string
+}) {
+  return request.get('/commands/statistics', { params })
+}
+
+/**
+ * 清理旧的命令历史
+ */
+export function cleanupCommandHistory(days: number) {
+  return request.post('/commands/cleanup', null, { params: { days } })
+}
+
+/**
+ * 获取所有待处理命令
+ */
+export function getAllPendingCommands() {
+  return request.get('/commands/pending')
+}

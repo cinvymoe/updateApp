@@ -9,6 +9,13 @@ export function getDeviceList() {
 }
 
 /**
+ * 获取设备列表（别名）
+ */
+export function listDevices() {
+  return request.get<DeviceListResponse>('/devices')
+}
+
+/**
  * 获取设备详情
  */
 export function getDeviceDetail(deviceId: string) {

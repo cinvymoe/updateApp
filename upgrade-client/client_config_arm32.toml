@@ -1,0 +1,31 @@
+[client]
+server_url = "http://192.168.110.78:8080"
+product_id = "test"
+device_id = "device-001"
+device_name = "arm 001"
+# check_interval 已废弃 - 升级现在通过心跳命令触发，不再定期检查
+# check_interval = 300
+
+[heartbeat]
+enabled = true
+interval = 60
+timeout = 10
+retry_count = 3
+retry_interval = 5
+
+[metrics]
+collect_cpu = true
+collect_memory = true
+collect_disk = true
+
+[storage]
+data_dir = "./data"
+db_dir = "./db"
+max_rollback = 3
+upgrade_history_limit = 10
+
+[logging]
+level = "info"
+output = "stdout"
+log_file = "./logs/client.log"
+log_dir = "./logs"

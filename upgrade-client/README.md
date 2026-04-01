@@ -36,6 +36,46 @@ upgrade-client/
 └── README.md
 ```
 
+## 快速开始
+
+### 1. 初始化
+
+首次使用时，运行初始化脚本创建必要的目录和配置文件：
+
+```bash
+make init
+```
+
+或直接运行脚本：
+
+```bash
+bash scripts/init.sh
+```
+
+初始化脚本会：
+- 创建 `data/partition_a`、`data/partition_b`、`logs` 目录
+- 生成默认的 `client_config.toml` 配置文件（包含随机设备 ID）
+- 创建空的日志文件 `logs/client.log`
+
+### 2. 配置
+
+编辑 `client_config.toml` 修改配置：
+
+```toml
+[client]
+server_url = "http://localhost:8080"  # 服务器地址
+product_id = "test"                    # 产品 ID
+device_id = "f8b56de228bbee16"        # 设备 ID（自动生成）
+device_name = "测试设备"               # 设备名称
+
+[logging]
+level = "info"
+output = "stdout"
+log_file = "./logs/client.log"        # 日志文件路径
+```
+
+### 3. 编译
+
 ## 编译
 
 ### 本地编译
