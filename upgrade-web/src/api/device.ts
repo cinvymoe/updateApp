@@ -23,6 +23,13 @@ export function getDeviceDetail(deviceId: string) {
 }
 
 /**
+ * 删除设备
+ */
+export function deleteDevice(deviceId: string) {
+  return request.delete(`/device/${deviceId}`)
+}
+
+/**
  * 设备注册
  */
 export function registerDevice(data: any) {

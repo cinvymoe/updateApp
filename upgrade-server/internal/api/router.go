@@ -20,6 +20,7 @@ func SetupRouter(handler *Handler) *gin.Engine {
 		api.POST("/heartbeat", handler.Heartbeat)
 		api.GET("/device/:device_id", handler.GetDevice)
 		api.GET("/devices", handler.ListDevices)
+		api.DELETE("/device/:device_id", handler.DeleteDevice)
 
 		// 版本管理
 		api.GET("/version", handler.GetVersion)

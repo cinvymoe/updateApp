@@ -79,7 +79,7 @@
             {{ formatTime(row.last_heartbeat) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="230" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" size="small" link @click="viewDetail(row.device_id)">
               详情
@@ -89,6 +89,9 @@
             </el-button>
             <el-button type="warning" size="small" link @click="handleRestart(row)">
               重启
+            </el-button>
+            <el-button type="danger" size="small" link @click="handleDelete(row)">
+              删除
             </el-button>
           </template>
         </el-table-column>
@@ -106,6 +109,7 @@ import { Refresh, Search, ArrowDown } from '@element-plus/icons-vue'
 import { useDeviceStore } from '@/stores/device'
 import { useAppStore } from '@/stores/app'
 import { sendUpgradeCommand, sendRestartCommand, batchOperation } from '@/api/command'
+import { deleteDevice } from '@/api/device'
 import { formatTime } from '@/utils/format'
 import { DEVICE_STATUS_LABELS, DEVICE_STATUS_COLORS, POLLING_INTERVAL } from '@/utils/constants'
 import type { Device } from '@/types/device'

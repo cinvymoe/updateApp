@@ -262,6 +262,16 @@ func (h *Handler) ListDevices(c *gin.Context) {
 	})
 }
 
+// DeleteDevice 删除设备
+func (h *Handler) DeleteDevice(c *gin.Context) {
+	deviceID := c.Param("device_id")
+	if err := h.db.DeleteDevice(deviceID); err != nil {
+		c.JSON(404, gin.H{"error": "device not found"})
+		return
+	}
+	c.JSON(200, gin.H{"success": true})
+}
+
 // 命令管理 API
 
 // AckCommand 命令确认
