@@ -59,19 +59,16 @@ func (h *Handler) GetVersion(c *gin.Context) {
 		return
 	}
 
-	// 检查产品是否存在
 	product := h.config.GetProductByID(productID)
 	if product == nil || !product.Enabled {
 		c.JSON(404, gin.H{"error": "product not found"})
 		return
 	}
 
-	// 如果未指定版本，使用产品的当前版本
 	if version == "" {
 		version = product.Version
 	}
 
-	// 检查产品 bin 文件是否存在
 	binPath := h.storageManager.GetProductFilePath(productID, version, "app.bin")
 
 	if !h.storageManager.FileExists(binPath) {
@@ -79,7 +76,6 @@ func (h *Handler) GetVersion(c *gin.Context) {
 		return
 	}
 
-	// 获取 bin 文件信息
 	binInfo, _ := h.storageManager.GetFileInfo(binPath)
 
 	files := gin.H{}
@@ -89,12 +85,31 @@ func (h *Handler) GetVersion(c *gin.Context) {
 		}
 	}
 
-	c.JSON(200, gin.H{
-		"product_id": productID,
-		"name":       product.Name,
-		"version":    version,
-		"files":      files,
-	})
+	packagePath := h.storageManager.GetPackagePath(productID, version)
+	packageAvailable := h.storageManager.FileExists(packagePath)
+	var packageSize int64
+	var packageChecksum string
+	if packageAvailable {
+		if info, err := h.storageManager.GetFileInfo(packagePath); err == nil {
+			packageSize = info.Size
+		}
+		packageChecksum, _ = h.storageManager.CalculateChecksum(packagePath)
+	}
+
+	response := gin.H{
+		"product_id":        productID,
+		"name":              product.Name,
+		"version":           version,
+		"files":             files,
+		"package_available": packageAvailable,
+	}
+
+	if packageAvailable {
+		response["package_size"] = packageSize
+		response["package_checksum"] = packageChecksum
+	}
+
+	c.JSON(200, response)
 }
 
 // GetProducts 获取产品列表
@@ -856,7 +871,6 @@ func (h *Handler) DeleteUploadHistory(c *gin.Context) {
 	c.JSON(200, gin.H{"success": true})
 }
 
-
 func (h *Handler) DeleteUploadedFile(c *gin.Context) {
 	deviceID := c.Query("device_id")
 	uploadType := c.Query("type")
@@ -1306,16 +1320,27 @@ func (h *Handler) TriggerUpgrade(c *gin.Context) {
 		productID = device.ProductID
 	}
 
-	// 检查产品和版本是否存在
-	product := h.config.GetProductByID(productID)
-	if product == nil || !product.Enabled {
-		c.JSON(404, gin.H{"error": "product not found"})
+	// 从数据库检查产品是否存在
+	product, err := h.db.GetProduct(productID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "product not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get product: %v", err)})
+		}
 		return
 	}
 
-	// 检查版本文件是否存在
+	if !product.Enabled {
+		c.JSON(400, gin.H{"error": "product is disabled"})
+		return
+	}
+
+	// 检查版本文件是否存在（优先检查压缩包，其次检查二进制文件）
+	packagePath := h.storageManager.GetPackagePath(productID, req.TargetVersion)
 	binPath := h.storageManager.GetProductFilePath(productID, req.TargetVersion, "app.bin")
-	if !h.storageManager.FileExists(binPath) {
+	
+	if !h.storageManager.FileExists(packagePath) && !h.storageManager.FileExists(binPath) {
 		c.JSON(404, gin.H{"error": "target version not found"})
 		return
 	}
@@ -1988,11 +2013,11 @@ func (h *Handler) GetUploadedConfigContent(c *gin.Context) {
 	fileInfo, _ := h.storageManager.GetFileInfo(filePath)
 
 	c.JSON(200, gin.H{
-		"device_id": deviceID,
-		"timestamp": timestamp,
-		"filename":  filename,
-		"content":   string(content),
-		"size":      fileInfo.Size,
+		"device_id":   deviceID,
+		"timestamp":   timestamp,
+		"filename":    filename,
+		"content":     string(content),
+		"size":        fileInfo.Size,
 		"modified_at": fileInfo.ModifiedAt,
 	})
 }
@@ -2285,5 +2310,195 @@ func (h *Handler) GroupBatchOperation(c *gin.Context) {
 		"failed_count":  failedCount,
 		"results":       results,
 		"message":       fmt.Sprintf("批量操作完成：成功 %d 个，失败 %d 个", successCount, failedCount),
+	})
+}
+
+// UploadPackage handles package upload for product version
+// Route: POST /api/products/:product_id/upload-package?version=xxx&release_notes=xxx
+func (h *Handler) UploadPackage(c *gin.Context) {
+	productID := c.Param("product_id")
+	version := c.Query("version")
+	releaseNotes := c.Query("release_notes")
+
+	if productID == "" || version == "" {
+		c.JSON(400, gin.H{"error": "product_id and version are required"})
+		return
+	}
+
+	// 检查产品是否存在
+	if _, err := h.db.GetProduct(productID); err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(404, gin.H{"error": "product not found"})
+		} else {
+			c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get product: %v", err)})
+		}
+		return
+	}
+
+	contentType := c.GetHeader("Content-Type")
+	var packageReader io.Reader = c.Request.Body
+
+	if strings.Contains(contentType, "multipart/form-data") {
+		file, _, err := c.Request.FormFile("file")
+		if err != nil {
+			c.JSON(400, gin.H{"error": fmt.Sprintf("failed to get file from form: %v", err)})
+			return
+		}
+		packageReader = file
+		
+		// 如果是 multipart/form-data，尝试从表单中获取 release_notes
+		if formReleaseNotes := c.PostForm("release_notes"); formReleaseNotes != "" {
+			releaseNotes = formReleaseNotes
+		}
+	}
+
+	packagePath, checksum, err := h.storageManager.SavePackage(packageReader, productID, version)
+	if err != nil {
+		c.JSON(400, gin.H{"error": fmt.Sprintf("failed to save package: %v", err)})
+		return
+	}
+
+	fileInfo, err := h.storageManager.GetFileInfo(packagePath)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get package info: %v", err)})
+		return
+	}
+
+	// 创建或更新数据库中的版本记录
+	existingVersion, err := h.db.GetProductVersion(productID, version)
+	if err != nil && err != sql.ErrNoRows {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to check existing version: %v", err)})
+		return
+	}
+
+	if existingVersion != nil {
+		// 版本已存在，删除旧版本记录
+		if err := h.db.DeleteProductVersion(productID, version); err != nil {
+			log.Printf("Warning: failed to delete existing version: %v", err)
+		}
+	}
+
+	// 创建新的版本记录
+	productVersion := &database.ProductVersion{
+		ProductID:    productID,
+		Version:      version,
+		FilePath:     packagePath,
+		FileSize:     fileInfo.Size,
+		Checksum:     checksum,
+		ReleaseNotes: releaseNotes,
+	}
+
+	if err := h.db.CreateProductVersion(productVersion); err != nil {
+		// 如果数据库创建失败，删除已上传的文件
+		h.storageManager.DeleteProductVersionDir(productID, version)
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create product version: %v", err)})
+		return
+	}
+
+	log.Printf("Package uploaded: product=%s, version=%s, size=%d, checksum=%s",
+		productID, version, fileInfo.Size, checksum)
+
+	c.JSON(200, gin.H{
+		"success":      true,
+		"product_id":   productID,
+		"version":      version,
+		"package_path": packagePath,
+		"checksum":     checksum,
+		"size":         fileInfo.Size,
+	})
+}
+
+// DownloadPackage handles package download for product version
+// Route: GET /api/download/package?product_id=xxx&version=xxx
+func (h *Handler) DownloadPackage(c *gin.Context) {
+	productID := c.Query("product_id")
+	version := c.Query("version")
+
+	if productID == "" || version == "" {
+		c.JSON(400, gin.H{"error": "product_id and version are required"})
+		return
+	}
+
+	packagePath := h.storageManager.GetPackagePath(productID, version)
+	if !h.storageManager.FileExists(packagePath) {
+		c.JSON(404, gin.H{"error": "package not found"})
+		return
+	}
+
+	checksum, err := h.storageManager.CalculateChecksum(packagePath)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to calculate checksum: %v", err)})
+		return
+	}
+
+	fileInfo, err := h.storageManager.GetFileInfo(packagePath)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to get file info: %v", err)})
+		return
+	}
+
+	c.Header("Content-Type", "application/gzip")
+	c.Header("Content-Length", fmt.Sprintf("%d", fileInfo.Size))
+	c.Header("X-Checksum-SHA256", checksum)
+	c.FileAttachment(packagePath, "upgrade.tar.gz")
+}
+
+// UploadDevicePackage handles package upload from device
+// Route: POST /api/device/uploads/package?device_id=xxx
+func (h *Handler) UploadDevicePackage(c *gin.Context) {
+	deviceID := c.Query("device_id")
+	if deviceID == "" {
+		c.JSON(400, gin.H{"error": "device_id is required"})
+		return
+	}
+
+	timestamp := time.Now().Format("2006-01-02-150405")
+
+	uploadsDir := h.storageManager.GetDeviceUploadsDir(deviceID, "package")
+	timestampDir := filepath.Join(uploadsDir, timestamp)
+
+	if err := os.MkdirAll(timestampDir, 0755); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create upload directory: %v", err)})
+		return
+	}
+
+	packagePath := filepath.Join(timestampDir, "upgrade.tar.gz")
+	outFile, err := os.Create(packagePath)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create package file: %v", err)})
+		return
+	}
+
+	written, err := io.Copy(outFile, c.Request.Body)
+	outFile.Close()
+	if err != nil {
+		os.Remove(packagePath)
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to save package: %v", err)})
+		return
+	}
+
+	checksum, err := h.storageManager.CalculateChecksum(packagePath)
+	if err != nil {
+		os.Remove(packagePath)
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to calculate checksum: %v", err)})
+		return
+	}
+
+	checksumPath := filepath.Join(timestampDir, "upgrade.tar.gz.sha256")
+	checksumContent := fmt.Sprintf("%s  upgrade.tar.gz", checksum)
+	if err := os.WriteFile(checksumPath, []byte(checksumContent), 0644); err != nil {
+		log.Printf("Warning: failed to write checksum file: %v", err)
+	}
+
+	log.Printf("Device package uploaded: device=%s, size=%d, checksum=%s",
+		deviceID, written, checksum)
+
+	c.JSON(200, gin.H{
+		"success":      true,
+		"device_id":    deviceID,
+		"timestamp":    timestamp,
+		"package_size": written,
+		"checksum":     checksum,
+		"upload_dir":   filepath.Join("uploads", "package", timestamp),
 	})
 }

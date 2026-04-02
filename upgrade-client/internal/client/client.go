@@ -35,15 +35,16 @@ func getOutboundIP() string {
 
 // Client 升级客户端
 type Client struct {
-	config          *config.ClientConfig
-	partitionMgr    *partition.Manager
-	httpClient      *http.Client
-	stopChan        chan struct{}
-	heartbeatTicker *time.Ticker
-	checkTicker     *time.Ticker
-	registered      bool
-	uploadManager   *upload.FileUploadManager
-	downloadManager *download.ConfigDownloadManager
+	config                 *config.ClientConfig
+	partitionMgr           *partition.Manager
+	httpClient             *http.Client
+	stopChan               chan struct{}
+	heartbeatTicker        *time.Ticker
+	checkTicker            *time.Ticker
+	registered             bool
+	uploadManager          *upload.FileUploadManager
+	downloadManager        *download.ConfigDownloadManager
+	packageDownloadManager *download.PackageDownloadManager
 }
 
 // NewClient 创建升级客户端
@@ -59,12 +60,13 @@ func NewClient(cfg *config.ClientConfig) (*Client, error) {
 	}
 
 	return &Client{
-		config:          cfg,
-		partitionMgr:    partitionMgr,
-		httpClient:      httpClient,
-		stopChan:        make(chan struct{}),
-		uploadManager:   upload.NewFileUploadManager(cfg, httpClient),
-		downloadManager: download.NewConfigDownloadManager(cfg, httpClient),
+		config:                 cfg,
+		partitionMgr:           partitionMgr,
+		httpClient:             httpClient,
+		stopChan:               make(chan struct{}),
+		uploadManager:          upload.NewFileUploadManager(cfg, httpClient),
+		downloadManager:        download.NewConfigDownloadManager(cfg, httpClient),
+		packageDownloadManager: download.NewPackageDownloadManager(cfg, httpClient),
 	}, nil
 }
 
@@ -308,73 +310,57 @@ func (c *Client) sendHeartbeat() error {
 func (c *Client) performUpgrade(version string) error {
 	log.Printf("开始升级到版本: %s", version)
 
-	// 获取非活动分区
 	inactivePartition := c.partitionMgr.GetInactivePartition()
 	partitionPath := c.partitionMgr.GetPartitionPath(inactivePartition)
 
-	// 确保分区目录存在
-	if err := os.MkdirAll(partitionPath, 0755); err != nil {
-		return fmt.Errorf("创建分区目录失败: %w", err)
+	log.Printf("使用压缩包下载方式升级到版本: %s", version)
+
+	tempPackagePath := filepath.Join(os.TempDir(), fmt.Sprintf("upgrade-%s.tar.gz", time.Now().Format("20060102-150405")))
+
+	packagePath, serverChecksum, err := c.packageDownloadManager.DownloadPackage(
+		c.config.Client.ProductID,
+		version,
+		tempPackagePath,
+	)
+	if err != nil {
+		return fmt.Errorf("下载升级包失败: %w", err)
 	}
 
-	// 下载文件
-	checksums := make(map[string]string)
-
-	// 下载 app.bin
-	binPath := filepath.Join(partitionPath, "app.bin")
-	if err := c.downloadFile(
-		fmt.Sprintf("%s/api/download/bin?product_id=%s&version=%s",
-			c.config.Client.ServerURL, c.config.Client.ProductID, version),
-		binPath,
-	); err != nil {
-		return fmt.Errorf("下载 app.bin 失败: %w", err)
-	}
-	checksum, _ := c.partitionMgr.CalculateChecksum(binPath)
-	checksums["app.bin"] = checksum
-
-	// 下载 app.db
-	dbPath := filepath.Join(partitionPath, "app.db")
-	if err := c.downloadFile(
-		fmt.Sprintf("%s/api/download/db?product_id=%s&version=%s",
-			c.config.Client.ServerURL, c.config.Client.ProductID, version),
-		dbPath,
-	); err != nil {
-		return fmt.Errorf("下载 app.db 失败: %w", err)
-	}
-	checksum, _ = c.partitionMgr.CalculateChecksum(dbPath)
-	checksums["app.db"] = checksum
-
-	// 下载 app_config.toml（优先从产品版本下载）
-	configPath := filepath.Join(partitionPath, "app_config.toml")
-
-	// 先尝试从产品版本下载配置模板
-	configURL := fmt.Sprintf("%s/api/download/config?product_id=%s&version=%s&type=app_config",
-		c.config.Client.ServerURL, c.config.Client.ProductID, version)
-
-	if err := c.downloadFile(configURL, configPath); err != nil {
-		// 如果产品版本没有配置，尝试从设备目录下载
-		configURL = fmt.Sprintf("%s/api/download/config?device_id=%s&type=app_config",
-			c.config.Client.ServerURL, c.config.Client.DeviceID)
-
-		if err := c.downloadFile(configURL, configPath); err != nil {
-			log.Printf("下载配置文件失败（可选）: %v", err)
-		} else {
-			checksum, _ = c.partitionMgr.CalculateChecksum(configPath)
-			checksums["app_config.toml"] = checksum
-			log.Println("已下载设备专属配置文件")
+	if serverChecksum != "" {
+		valid, err := c.packageDownloadManager.VerifyPackageChecksum(packagePath, serverChecksum)
+		if err != nil {
+			os.Remove(packagePath)
+			return fmt.Errorf("校验和验证失败: %w", err)
 		}
-	} else {
-		checksum, _ = c.partitionMgr.CalculateChecksum(configPath)
-		checksums["app_config.toml"] = checksum
-		log.Printf("已下载产品版本 %s 的配置文件", version)
+		if !valid {
+			os.Remove(packagePath)
+			return fmt.Errorf("校验和不匹配，升级已中止")
+		}
 	}
 
-	// 更新分区信息
+	log.Printf("正在解压升级包到分区: %s", partitionPath)
+
+	extractedFiles, err := c.packageDownloadManager.ExtractPackage(packagePath, partitionPath)
+	if err != nil {
+		log.Printf("解压失败，清理分区: %v", err)
+		c.packageDownloadManager.CleanDirectory(partitionPath)
+		return fmt.Errorf("解压升级包失败: %w", err)
+	}
+
+	log.Printf("成功解压 %d 个文件", len(extractedFiles))
+
+	checksums := make(map[string]string)
+	for _, file := range extractedFiles {
+		fullPath := filepath.Join(partitionPath, file)
+		if checksum, err := c.partitionMgr.CalculateChecksum(fullPath); err == nil {
+			checksums[filepath.Base(file)] = checksum
+		}
+	}
+
 	if err := c.partitionMgr.UpdatePartitionInfo(inactivePartition, version, checksums); err != nil {
 		return fmt.Errorf("更新分区信息失败: %w", err)
 	}
 
-	// 切换分区
 	if err := c.partitionMgr.SwitchPartition(inactivePartition); err != nil {
 		return fmt.Errorf("切换分区失败: %w", err)
 	}

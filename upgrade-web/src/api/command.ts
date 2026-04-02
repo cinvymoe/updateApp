@@ -50,9 +50,9 @@ export function clearDeviceCommands(deviceId: string) {
  * 下发升级命令
  */
 export function sendUpgradeCommand(deviceId: string, version: string) {
-  return request.post('/command/upgrade', {
+  return request.post('/device/upgrade', {
     device_id: deviceId,
-    version
+    target_version: version
   })
 }
 

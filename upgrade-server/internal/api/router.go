@@ -38,11 +38,13 @@ func SetupRouter(handler *Handler) *gin.Engine {
 		api.GET("/products/:product_id/versions", handler.ListProductVersions)
 		api.DELETE("/products/:product_id/versions/:version", handler.DeleteProductVersion)
 		api.POST("/products/:product_id/upload", handler.UploadProductBinary)
+		api.POST("/products/:product_id/upload-package", handler.UploadPackage)
 
 		// 文件下载
 		api.GET("/download/bin", handler.DownloadBin)
 		api.GET("/download/db", handler.DownloadDb)
 		api.GET("/download/config", handler.DownloadConfig)
+		api.GET("/download/package", handler.DownloadPackage)
 
 		// 配置管理
 		api.GET("/device/configs", handler.ListDeviceConfigs)                     // 列出设备所有配置
@@ -59,6 +61,7 @@ func SetupRouter(handler *Handler) *gin.Engine {
 		// 文件上传
 		api.POST("/device/uploads/db", handler.UploadDb)
 		api.POST("/device/uploads/:type", handler.HandleMultiFileUpload) // logs/database/config
+		api.POST("/device/uploads/package", handler.UploadDevicePackage) // device package upload
 		api.GET("/device/uploads", handler.ListUploads)
 		api.GET("/device/uploads/history", handler.ListUploadHistory)
 		api.DELETE("/device/uploads/history", handler.DeleteUploadHistory)
@@ -69,9 +72,9 @@ func SetupRouter(handler *Handler) *gin.Engine {
 		api.POST("/device/db/request", handler.RequestDb)
 		api.POST("/device/db/upload-request", handler.RequestUploadDatabases)
 		api.POST("/device/config/upload-request", handler.RequestUploadConfigs)
-		api.GET("/device/config/upload-history", handler.ListConfigUploadHistory)   // 配置上传历史
+		api.GET("/device/config/upload-history", handler.ListConfigUploadHistory)      // 配置上传历史
 		api.DELETE("/device/config/upload-history", handler.DeleteConfigUploadHistory) // 删除配置上传历史
-		api.GET("/device/config/upload-content", handler.GetUploadedConfigContent)  // 读取历史配置内容
+		api.GET("/device/config/upload-content", handler.GetUploadedConfigContent)     // 读取历史配置内容
 
 		// 命令管理
 		api.POST("/command/ack", handler.AckCommand)

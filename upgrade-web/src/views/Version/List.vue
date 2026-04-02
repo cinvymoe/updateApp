@@ -84,16 +84,16 @@
       </template>
     </el-dialog>
 
-    <!-- 版本管理对话框 -->
+<!-- 版本管理对话框 -->
     <el-dialog
       v-model="versionDialogVisible"
       :title="`${currentProduct?.name} - 版本管理`"
       width="900px"
     >
       <div class="version-actions">
-        <el-button type="primary" @click="showUploadDialog">
+        <el-button type="primary" @click="showPackageUploadDialog">
           <el-icon><Upload /></el-icon>
-          上传新版本
+          上传升级包
         </el-button>
       </div>
 
@@ -110,8 +110,14 @@
             {{ formatDate(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="200">
           <template #default="{ row }">
+            <el-button 
+              size="small" 
+              @click="handleDownloadVersion(row)"
+            >
+              下载
+            </el-button>
             <el-button 
               size="small" 
               type="danger" 
@@ -124,46 +130,45 @@
       </el-table>
     </el-dialog>
 
-    <!-- 上传版本对话框 -->
+    <!-- 压缩包上传对话框 -->
     <el-dialog
-      v-model="uploadDialogVisible"
-      title="上传新版本"
+      v-model="packageUploadDialogVisible"
+      title="上传升级包"
       width="600px"
     >
-      <el-form :model="uploadForm" :rules="uploadRules" ref="uploadFormRef" label-width="100px">
+      <el-form :model="packageUploadForm" :rules="packageUploadRules" ref="packageUploadFormRef" label-width="100px">
         <el-form-item label="版本号" prop="version">
-          <el-input v-model="uploadForm.version" placeholder="例如: 1.0.1" />
+          <el-input v-model="packageUploadForm.version" placeholder="例如: 1.0.1" />
         </el-form-item>
         <el-form-item label="发布说明" prop="release_notes">
           <el-input 
-            v-model="uploadForm.release_notes" 
+            v-model="packageUploadForm.release_notes" 
             type="textarea" 
             :rows="3"
-            placeholder="版本更新说明"
+            placeholder="版本更新说明（可选）"
           />
         </el-form-item>
-        <el-form-item label="二进制文件" prop="file">
-          <el-upload
-            ref="uploadRef"
-            :auto-upload="false"
-            :limit="1"
-            :on-change="handleFileChange"
-            :on-remove="handleFileRemove"
-          >
-            <el-button type="primary">选择文件</el-button>
-            <template #tip>
-              <div class="el-upload__tip">
-                请上传 app.bin 文件
-              </div>
-            </template>
-          </el-upload>
+        <el-form-item label="压缩包" prop="file">
+          <PackageUpload
+            v-if="currentProduct && packageUploadForm.version"
+            ref="packageUploadRef"
+            :product-id="currentProduct.id"
+            :version="packageUploadForm.version"
+            :release-notes="packageUploadForm.release_notes"
+            @success="handlePackageUploadSuccess"
+            @error="handlePackageUploadError"
+          />
+          <el-alert
+            v-else
+            title="请先输入版本号"
+            type="info"
+            :closable="false"
+            show-icon
+          />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="uploadDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleUpload" :loading="uploading">
-          上传
-        </el-button>
+        <el-button @click="packageUploadDialogVisible = false">关闭</el-button>
       </template>
     </el-dialog>
   </div>
@@ -174,13 +179,12 @@ import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, Upload } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
+import PackageUpload from '@/components/PackageUpload.vue'
 import {
   getAllProducts,
   createProduct,
   deleteProduct,
   getProductVersions,
-  uploadProductBinary,
-  createProductVersion,
   deleteProductVersion
 } from '@/api/version'
 import type { Product, ProductVersion, CreateProductRequest } from '@/types/version'
@@ -211,19 +215,17 @@ const versionLoading = ref(false)
 const currentProduct = ref<Product>()
 const versions = ref<ProductVersion[]>([])
 
-// 上传版本
-const uploadDialogVisible = ref(false)
-const uploadFormRef = ref<FormInstance>()
-const uploading = ref(false)
-const uploadForm = ref({
+// 压缩包上传
+const packageUploadDialogVisible = ref(false)
+const packageUploadFormRef = ref<FormInstance>()
+const packageUploadRef = ref<InstanceType<typeof PackageUpload>>()
+const packageUploadForm = ref({
   version: '',
-  release_notes: '',
-  file: null as File | null
+  release_notes: ''
 })
 
-const uploadRules: FormRules = {
-  version: [{ required: true, message: '请输入版本号', trigger: 'blur' }],
-  file: [{ required: true, message: '请选择文件', trigger: 'change' }]
+const packageUploadRules: FormRules = {
+  version: [{ required: true, message: '请输入版本号', trigger: 'blur' }]
 }
 
 onMounted(() => {
@@ -312,57 +314,40 @@ async function loadVersions() {
   }
 }
 
-function showUploadDialog() {
-  uploadForm.value = {
+function showPackageUploadDialog() {
+  packageUploadForm.value = {
     version: '',
-    release_notes: '',
-    file: null
+    release_notes: ''
   }
-  uploadDialogVisible.value = true
+  packageUploadDialogVisible.value = true
 }
 
-function handleFileChange(file: any) {
-  uploadForm.value.file = file.raw
+function handlePackageUploadSuccess(data: any) {
+  ElMessage.success(`升级包上传成功，校验和: ${data.checksum?.substring(0, 16)}...`)
+  packageUploadDialogVisible.value = false
+  loadVersions()
+  loadProducts() // 刷新产品列表以更新最新版本信息
 }
 
-function handleFileRemove() {
-  uploadForm.value.file = null
-}
-
-async function handleUpload() {
-  if (!uploadFormRef.value || !currentProduct.value) return
+function handleDownloadVersion(version: ProductVersion) {
+  if (!currentProduct.value) return
   
-  await uploadFormRef.value.validate(async (valid) => {
-    if (!valid) return
-    if (!uploadForm.value.file) {
-      ElMessage.error('请选择文件')
-      return
-    }
-    
-    uploading.value = true
-    try {
-      // 先上传文件
-      await uploadProductBinary(
-        currentProduct.value!.id,
-        uploadForm.value.version,
-        uploadForm.value.file
-      )
-      
-      // 再创建版本记录
-      await createProductVersion(currentProduct.value!.id, {
-        version: uploadForm.value.version,
-        release_notes: uploadForm.value.release_notes
-      })
-      
-      ElMessage.success('上传成功')
-      uploadDialogVisible.value = false
-      loadVersions()
-    } catch (error: any) {
-      ElMessage.error(error.message || '上传失败')
-    } finally {
-      uploading.value = false
-    }
-  })
+  const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'
+  const downloadUrl = `${baseURL}/api/v1/packages/${currentProduct.value.id}/${version.version}/download`
+  
+  // 创建一个隐藏的 a 标签来触发下载
+  const link = document.createElement('a')
+  link.href = downloadUrl
+  link.download = `${currentProduct.value.id}-${version.version}.tar.gz`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  
+  ElMessage.success('开始下载')
+}
+
+function handlePackageUploadError(error: Error) {
+  ElMessage.error(`上传失败: ${error.message}`)
 }
 
 function handleDeleteVersion(version: ProductVersion) {

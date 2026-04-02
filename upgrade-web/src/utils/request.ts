@@ -13,6 +13,9 @@ const request: AxiosInstance = axios.create({
 // 请求拦截器
 request.interceptors.request.use(
   (config) => {
+    // 打印请求信息用于调试
+    console.log('Request:', config.method?.toUpperCase(), config.baseURL + config.url)
+    
     // 可以在这里添加 token
     // const token = localStorage.getItem('token')
     // if (token) {

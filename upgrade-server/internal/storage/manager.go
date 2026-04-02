@@ -1,6 +1,10 @@
 package storage
 
 import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -328,4 +332,308 @@ func (m *Manager) GetLatestConfigFile(deviceID string) ([]byte, *FileInfo, error
 	configType := strings.TrimSuffix(latestFile, ".toml")
 
 	return m.GetConfigFile(deviceID, configType)
+}
+
+// GetPackagePath returns the path to the upgrade package for a given product and version
+func (m *Manager) GetPackagePath(productID, version string) string {
+	return filepath.Join(
+		m.config.Storage.DataDir,
+		m.config.Storage.ProductsDir,
+		productID,
+		version,
+		"upgrade.tar.gz",
+	)
+}
+
+// GetChecksumPath returns the path to the checksum file for a package
+func (m *Manager) GetChecksumPath(productID, version string) string {
+	return filepath.Join(
+		m.config.Storage.DataDir,
+		m.config.Storage.ProductsDir,
+		productID,
+		version,
+		"upgrade.tar.gz.sha256",
+	)
+}
+
+// PackageExists checks if an upgrade package exists for the given product and version
+func (m *Manager) PackageExists(productID, version string) bool {
+	packagePath := m.GetPackagePath(productID, version)
+	return m.FileExists(packagePath)
+}
+
+// CalculateChecksum calculates the SHA256 checksum of a file
+func (m *Manager) CalculateChecksum(filePath string) (string, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return "", fmt.Errorf("failed to open file: %w", err)
+	}
+	defer file.Close()
+
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", fmt.Errorf("failed to calculate checksum: %w", err)
+	}
+
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// ValidatePackage validates that a file is a valid tar.gz package
+func (m *Manager) ValidatePackage(packagePath string) (bool, error) {
+	file, err := os.Open(packagePath)
+	if err != nil {
+		return false, fmt.Errorf("failed to open package: %w", err)
+	}
+	defer file.Close()
+
+	gzReader, err := gzip.NewReader(file)
+	if err != nil {
+		return false, fmt.Errorf("invalid gzip format: %w", err)
+	}
+	defer gzReader.Close()
+
+	tarReader := tar.NewReader(gzReader)
+
+	_, err = tarReader.Next()
+	if err == io.EOF {
+		return false, fmt.Errorf("empty tar archive")
+	}
+	if err != nil {
+		return false, fmt.Errorf("invalid tar format: %w", err)
+	}
+
+	return true, nil
+}
+
+// ExtractPackage extracts a tar.gz package to the destination directory
+func (m *Manager) ExtractPackage(packagePath, destDir string) ([]string, error) {
+	file, err := os.Open(packagePath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open package: %w", err)
+	}
+	defer file.Close()
+
+	gzReader, err := gzip.NewReader(file)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create gzip reader: %w", err)
+	}
+	defer gzReader.Close()
+
+	tarReader := tar.NewReader(gzReader)
+
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return nil, fmt.Errorf("failed to create destination directory: %w", err)
+	}
+
+	var extractedFiles []string
+
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to read tar entry: %w", err)
+		}
+
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeDir {
+			continue
+		}
+
+		targetPath := filepath.Join(destDir, header.Name)
+
+		if header.Typeflag == tar.TypeDir {
+			if err := os.MkdirAll(targetPath, os.FileMode(header.Mode)); err != nil {
+				return nil, fmt.Errorf("failed to create directory %s: %w", targetPath, err)
+			}
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+			return nil, fmt.Errorf("failed to create parent directory: %w", err)
+		}
+
+		outFile, err := os.Create(targetPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create file %s: %w", targetPath, err)
+		}
+
+		if _, err := io.Copy(outFile, tarReader); err != nil {
+			outFile.Close()
+			return nil, fmt.Errorf("failed to write file %s: %w", targetPath, err)
+		}
+		outFile.Close()
+
+		if err := os.Chmod(targetPath, os.FileMode(header.Mode)); err != nil {
+			return nil, fmt.Errorf("failed to set file mode: %w", err)
+		}
+
+		extractedFiles = append(extractedFiles, header.Name)
+	}
+
+	return extractedFiles, nil
+}
+
+// GeneratePackage generates a tar.gz package from a directory
+func (m *Manager) GeneratePackage(sourceDir, productID, version string) (string, string, error) {
+	packagePath := m.GetPackagePath(productID, version)
+	checksumPath := m.GetChecksumPath(productID, version)
+
+	if err := os.MkdirAll(filepath.Dir(packagePath), 0755); err != nil {
+		return "", "", fmt.Errorf("failed to create package directory: %w", err)
+	}
+
+	outFile, err := os.Create(packagePath)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to create package file: %w", err)
+	}
+	defer outFile.Close()
+
+	gzWriter := gzip.NewWriter(outFile)
+	defer gzWriter.Close()
+
+	tarWriter := tar.NewWriter(gzWriter)
+	defer tarWriter.Close()
+
+	err = filepath.Walk(sourceDir, func(filePath string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if info.IsDir() {
+			return nil
+		}
+
+		relPath, err := filepath.Rel(sourceDir, filePath)
+		if err != nil {
+			return fmt.Errorf("failed to get relative path: %w", err)
+		}
+
+		header := &tar.Header{
+			Name:    relPath,
+			Size:    info.Size(),
+			Mode:    int64(info.Mode()),
+			ModTime: info.ModTime(),
+		}
+
+		if err := tarWriter.WriteHeader(header); err != nil {
+			return fmt.Errorf("failed to write tar header: %w", err)
+		}
+
+		file, err := os.Open(filePath)
+		if err != nil {
+			return fmt.Errorf("failed to open source file: %w", err)
+		}
+		defer file.Close()
+
+		if _, err := io.Copy(tarWriter, file); err != nil {
+			return fmt.Errorf("failed to write file to tar: %w", err)
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		os.Remove(packagePath)
+		return "", "", fmt.Errorf("failed to create tar archive: %w", err)
+	}
+
+	if err := tarWriter.Close(); err != nil {
+		os.Remove(packagePath)
+		return "", "", fmt.Errorf("failed to close tar writer: %w", err)
+	}
+
+	if err := gzWriter.Close(); err != nil {
+		os.Remove(packagePath)
+		return "", "", fmt.Errorf("failed to close gzip writer: %w", err)
+	}
+
+	outFile.Close()
+
+	checksum, err := m.CalculateChecksum(packagePath)
+	if err != nil {
+		os.Remove(packagePath)
+		return "", "", fmt.Errorf("failed to calculate checksum: %w", err)
+	}
+
+	checksumContent := fmt.Sprintf("%s  upgrade.tar.gz", checksum)
+	if err := os.WriteFile(checksumPath, []byte(checksumContent), 0644); err != nil {
+		os.Remove(packagePath)
+		return "", "", fmt.Errorf("failed to write checksum file: %w", err)
+	}
+
+	return packagePath, checksum, nil
+}
+
+// GetPackageMetadata returns metadata about a package
+func (m *Manager) GetPackageMetadata(productID, version string) (*PackageMetadata, error) {
+	packagePath := m.GetPackagePath(productID, version)
+
+	if !m.FileExists(packagePath) {
+		return nil, fmt.Errorf("package not found")
+	}
+
+	fileInfo, err := os.Stat(packagePath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get package info: %w", err)
+	}
+
+	checksum, err := m.CalculateChecksum(packagePath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to calculate checksum: %w", err)
+	}
+
+	return &PackageMetadata{
+		ProductID:   productID,
+		Version:     version,
+		PackagePath: packagePath,
+		Checksum:    checksum,
+		Size:        fileInfo.Size(),
+		CreatedAt:   fileInfo.ModTime(),
+	}, nil
+}
+
+// SavePackage saves an uploaded package and its checksum
+func (m *Manager) SavePackage(packageReader io.Reader, productID, version string) (string, string, error) {
+	packagePath := m.GetPackagePath(productID, version)
+	checksumPath := m.GetChecksumPath(productID, version)
+
+	if err := os.MkdirAll(filepath.Dir(packagePath), 0755); err != nil {
+		return "", "", fmt.Errorf("failed to create package directory: %w", err)
+	}
+
+	tempPath := packagePath + ".tmp"
+	outFile, err := os.Create(tempPath)
+	if err != nil {
+		return "", "", fmt.Errorf("failed to create temporary file: %w", err)
+	}
+
+	hash := sha256.New()
+	multiWriter := io.MultiWriter(outFile, hash)
+
+	if _, err := io.Copy(multiWriter, packageReader); err != nil {
+		outFile.Close()
+		os.Remove(tempPath)
+		return "", "", fmt.Errorf("failed to write package: %w", err)
+	}
+	outFile.Close()
+
+	if isValid, err := m.ValidatePackage(tempPath); !isValid {
+		os.Remove(tempPath)
+		return "", "", fmt.Errorf("invalid package format: %w", err)
+	}
+
+	if err := os.Rename(tempPath, packagePath); err != nil {
+		os.Remove(tempPath)
+		return "", "", fmt.Errorf("failed to move package: %w", err)
+	}
+
+	checksum := hex.EncodeToString(hash.Sum(nil))
+	checksumContent := fmt.Sprintf("%s  upgrade.tar.gz", checksum)
+	if err := os.WriteFile(checksumPath, []byte(checksumContent), 0644); err != nil {
+		os.Remove(packagePath)
+		return "", "", fmt.Errorf("failed to write checksum file: %w", err)
+	}
+
+	return packagePath, checksum, nil
 }

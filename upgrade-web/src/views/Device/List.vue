@@ -98,11 +98,75 @@
       </el-table>
     </el-card>
 
+    <!-- 升级对话框 -->
+    <el-dialog
+      v-model="upgradeDialogVisible"
+      title="升级设备"
+      width="500px"
+    >
+      <el-form :model="upgradeForm" label-width="100px">
+        <el-form-item label="设备ID">
+          <el-input v-model="upgradeForm.deviceId" disabled />
+        </el-form-item>
+        <el-form-item label="设备名称">
+          <el-input v-model="upgradeForm.deviceName" disabled />
+        </el-form-item>
+        <el-form-item label="当前版本">
+          <el-input v-model="upgradeForm.currentVersion" disabled />
+        </el-form-item>
+        <el-form-item label="产品ID">
+          <el-input v-model="upgradeForm.productId" disabled />
+        </el-form-item>
+        <el-form-item label="目标版本" required>
+          <el-select
+            v-model="upgradeForm.targetVersion"
+            placeholder="请选择目标版本"
+            style="width: 100%"
+            v-loading="loadingVersions"
+          >
+            <el-option
+              v-for="version in availableVersions"
+              :key="version.version"
+              :label="`${version.version} (${formatFileSize(version.file_size)})`"
+              :value="version.version"
+            >
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <span>{{ version.version }}</span>
+                <span style="color: #8492a6; font-size: 13px;">{{ formatFileSize(version.file_size) }}</span>
+              </div>
+            </el-option>
+          </el-select>
+          <div v-if="availableVersions.length === 0 && !loadingVersions" style="color: #909399; font-size: 12px; margin-top: 8px;">
+            暂无可用的更高版本
+          </div>
+        </el-form-item>
+        <el-form-item label="发布说明" v-if="selectedVersionInfo">
+          <el-input
+            v-model="selectedVersionInfo.release_notes"
+            type="textarea"
+            :rows="3"
+            disabled
+            placeholder="无发布说明"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="upgradeDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          @click="confirmUpgrade"
+          :disabled="!upgradeForm.targetVersion || loadingVersions"
+        >
+          确认升级
+        </el-button>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search, ArrowDown } from '@element-plus/icons-vue'
@@ -110,9 +174,11 @@ import { useDeviceStore } from '@/stores/device'
 import { useAppStore } from '@/stores/app'
 import { sendUpgradeCommand, sendRestartCommand, batchOperation } from '@/api/command'
 import { deleteDevice } from '@/api/device'
+import { getProductVersions } from '@/api/version'
 import { formatTime } from '@/utils/format'
 import { DEVICE_STATUS_LABELS, DEVICE_STATUS_COLORS, POLLING_INTERVAL } from '@/utils/constants'
 import type { Device } from '@/types/device'
+import type { ProductVersion } from '@/types/version'
 
 const router = useRouter()
 const deviceStore = useDeviceStore()
@@ -122,6 +188,44 @@ const searchText = ref('')
 const statusFilter = ref('')
 const selectedDevices = ref<Device[]>([])
 const batchOperating = ref(false)
+
+// 升级对话框相关
+const upgradeDialogVisible = ref(false)
+const loadingVersions = ref(false)
+const upgradeForm = ref({
+  deviceId: '',
+  deviceName: '',
+  currentVersion: '',
+  productId: '',
+  targetVersion: ''
+})
+const allVersions = ref<ProductVersion[]>([])
+
+// 可用版本列表（大于当前版本）
+const availableVersions = computed(() => {
+  if (!upgradeForm.value.currentVersion) {
+    return allVersions.value
+  }
+  
+  return allVersions.value.filter(v => 
+    compareVersions(v.version, upgradeForm.value.currentVersion) > 0
+  )
+})
+
+// 选中版本的详细信息
+const selectedVersionInfo = computed(() => {
+  if (!upgradeForm.value.targetVersion) {
+    return null
+  }
+  return allVersions.value.find(v => v.version === upgradeForm.value.targetVersion)
+})
+
+// 监听目标版本变化
+watch(() => upgradeForm.value.targetVersion, (newVersion) => {
+  if (newVersion && selectedVersionInfo.value) {
+    console.log('选中版本:', selectedVersionInfo.value)
+  }
+})
 
 onMounted(() => {
   appStore.setPageTitle('设备列表')
@@ -182,19 +286,102 @@ function viewDetail(deviceId: string) {
   router.push(`/device/detail/${deviceId}`)
 }
 
-async function handleUpgrade(device: Device) {
-  try {
-    const { value } = await ElMessageBox.prompt('请输入目标版本号', '升级设备', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      inputPattern: /^.+$/,
-      inputErrorMessage: '版本号不能为空'
-    })
+// 版本比较函数
+function compareVersions(v1: string, v2: string): number {
+  const parts1 = v1.split('.').map(Number)
+  const parts2 = v2.split('.').map(Number)
+  
+  const maxLength = Math.max(parts1.length, parts2.length)
+  
+  for (let i = 0; i < maxLength; i++) {
+    const num1 = parts1[i] || 0
+    const num2 = parts2[i] || 0
     
-    await sendUpgradeCommand(device.device_id, value)
-    ElMessage.success('升级命令已下发')
+    if (num1 > num2) return 1
+    if (num1 < num2) return -1
+  }
+  
+  return 0
+}
+
+// 格式化文件大小
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes === 0) return '0 B'
+  const k = 1024
+  const sizes = ['B', 'KB', 'MB', 'GB']
+  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
+}
+
+async function handleUpgrade(device: Device) {
+  // 检查产品ID
+  if (!device.product_id) {
+    ElMessage.warning('设备未关联产品，无法升级')
+    return
+  }
+  
+  // 重置表单
+  upgradeForm.value = {
+    deviceId: device.device_id,
+    deviceName: device.device_name,
+    currentVersion: device.current_version || '未知',
+    productId: device.product_id,
+    targetVersion: ''
+  }
+  
+  // 先加载版本列表
+  loadingVersions.value = true
+  upgradeDialogVisible.value = true
+  
+  try {
+    await loadProductVersions(device.product_id)
   } catch (error) {
-    // 用户取消
+    // 如果加载失败，关闭对话框
+    upgradeDialogVisible.value = false
+  }
+}
+
+async function loadProductVersions(productId: string) {
+  if (!productId) {
+    throw new Error('设备未关联产品')
+  }
+  
+  console.log('Loading versions for product:', productId)
+  
+  loadingVersions.value = true
+  try {
+    const res = await getProductVersions(productId)
+    console.log('Versions loaded:', res)
+    allVersions.value = res.versions || []
+    
+    if (allVersions.value.length === 0) {
+      ElMessage.warning('该产品暂无版本记录')
+    } else if (availableVersions.value.length === 0) {
+      ElMessage.info('暂无可用的更高版本')
+    }
+  } catch (error: any) {
+    console.error('Failed to load versions:', error)
+    const message = error.response?.data?.error || error.message || '加载版本列表失败'
+    ElMessage.error(message)
+    allVersions.value = []
+    throw error
+  } finally {
+    loadingVersions.value = false
+  }
+}
+
+async function confirmUpgrade() {
+  if (!upgradeForm.value.targetVersion) {
+    ElMessage.warning('请选择目标版本')
+    return
+  }
+  
+  try {
+    await sendUpgradeCommand(upgradeForm.value.deviceId, upgradeForm.value.targetVersion)
+    ElMessage.success('升级命令已下发')
+    upgradeDialogVisible.value = false
+  } catch (error: any) {
+    ElMessage.error(error.message || '升级命令下发失败')
   }
 }
 
@@ -208,6 +395,22 @@ async function handleRestart(device: Device) {
     
     await sendRestartCommand(device.device_id)
     ElMessage.success('重启命令已下发')
+  } catch (error) {
+    // 用户取消
+  }
+}
+
+async function handleDelete(device: Device) {
+  try {
+    await ElMessageBox.confirm(`确定要删除设备 ${device.device_name} 吗？`, '删除设备', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    
+    await deleteDevice(device.device_id)
+    ElMessage.success('删除成功')
+    fetchData()
   } catch (error) {
     // 用户取消
   }
